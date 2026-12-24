@@ -1,0 +1,275 @@
+package hoststore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+// AddHostOptions configures a path-based MCP host creation.
+type AddHostOptions struct {
+	ExpectedRevision int64
+	GroupPath        string
+	CreateParents    bool
+	Name             string
+	Host             string
+	User             string
+	Port             int
+	KeyPath          string
+	PasswordEnc      string
+	PassphraseEnc    string
+	Tags             []string
+	JumperID         string
+	JumperRowVersion int64
+}
+
+// HostPatch carries optional MCP host updates; nil fields keep existing values.
+type HostPatch struct {
+	Name             *string
+	Host             *string
+	User             *string
+	Port             *int
+	KeyPath          *string
+	PasswordEnc      *string
+	PassphraseEnc    *string
+	Tags             *[]string
+	GroupPath        *string
+	CreateParents    bool
+	JumperID         *string
+	JumperRowVersion int64
+}
+
+// AddHostAtPath creates one host under groupPath, optionally creating missing groups.
+func (s *Store) AddHostAtPath(ctx context.Context, options AddHostOptions) (int64, error) {
+	normalized, err := normalizeHostEdit(HostEdit{
+		Name: options.Name, Host: options.Host, User: options.User, Port: options.Port,
+		KeyPath: options.KeyPath, PasswordEnc: options.PasswordEnc, PassphraseEnc: options.PassphraseEnc,
+		Tags: options.Tags, JumperID: options.JumperID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return s.writeTx(ctx, options.ExpectedRevision, func(tx *sql.Tx, now string) error {
+		groupID, err := resolveGroupPathTx(ctx, tx, options.GroupPath, options.CreateParents, now)
+		if err != nil {
+			return err
+		}
+		if normalized.JumperID != "" && options.JumperRowVersion > 0 {
+			if err := verifyHostRowVersion(ctx, tx, normalized.JumperID, options.JumperRowVersion); err != nil {
+				return err
+			}
+		}
+		_, err = createHostInTx(ctx, tx, normalized, groupID, now)
+		return err
+	})
+}
+
+// UpdateHostByRowVersion updates one host guarded by its row version instead of
+// the global revision; a successful write still increments the global revision.
+func (s *Store) UpdateHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64, patch HostPatch) (int64, error) {
+	return s.writeTxEntryLevel(ctx, func(tx *sql.Tx, now string) error {
+		old, err := hostRecordByID(ctx, tx, hostID)
+		if err != nil {
+			return err
+		}
+		if old.RowVersion != expectedRowVersion {
+			return ErrRowConflict
+		}
+		edit := HostEdit{
+			ID:            old.ID,
+			Name:          old.Name,
+			Host:          old.Host,
+			User:          old.User,
+			Port:          old.Port,
+			KeyPath:       old.KeyPath,
+			PasswordEnc:   old.PasswordEnc,
+			PassphraseEnc: old.PassphraseEnc,
+			JumperID:      old.JumperID,
+			Tags:          append([]string(nil), old.Tags...),
+		}
+		if patch.Name != nil {
+			edit.Name = *patch.Name
+		}
+		if patch.Host != nil {
+			edit.Host = *patch.Host
+		}
+		if patch.User != nil {
+			edit.User = *patch.User
+		}
+		if patch.Port != nil {
+			edit.Port = *patch.Port
+		}
+		if patch.KeyPath != nil {
+			edit.KeyPath = *patch.KeyPath
+		}
+		if patch.PasswordEnc != nil {
+			edit.PasswordEnc = *patch.PasswordEnc
+		}
+		if patch.PassphraseEnc != nil {
+			edit.PassphraseEnc = *patch.PassphraseEnc
+		}
+		if patch.Tags != nil {
+			edit.Tags = append([]string(nil), (*patch.Tags)...)
+		}
+		if patch.JumperID != nil {
+			edit.JumperID = *patch.JumperID
+		}
+		normalized, err := normalizeHostEdit(edit)
+		if err != nil {
+			return err
+		}
+		groupID := old.GroupID
+		if patch.GroupPath != nil {
+			groupID, err = resolveGroupPathTx(ctx, tx, *patch.GroupPath, patch.CreateParents, now)
+			if err != nil {
+				return err
+			}
+		}
+		if patch.JumperID != nil && normalized.JumperID != "" && patch.JumperRowVersion > 0 {
+			if err := verifyHostRowVersion(ctx, tx, normalized.JumperID, patch.JumperRowVersion); err != nil {
+				return err
+			}
+		}
+		return updateHostInTx(ctx, tx, old, normalized, groupID, now)
+	})
+}
+
+// DeleteHostByRowVersion deletes one host guarded by its row version.
+func (s *Store) DeleteHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64) (int64, error) {
+	return s.writeTxEntryLevel(ctx, func(tx *sql.Tx, now string) error {
+		old, err := hostRecordByID(ctx, tx, hostID)
+		if err != nil {
+			return err
+		}
+		if old.RowVersion != expectedRowVersion {
+			return ErrRowConflict
+		}
+		dependents, err := dependentHosts(ctx, tx, hostID)
+		if err != nil {
+			return err
+		}
+		if len(dependents) > 0 {
+			return &JumperReferencedError{HostID: hostID, Dependents: dependents}
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM hosts WHERE id = ?`, hostID)
+		return mapSQLiteError(err)
+	})
+}
+
+func verifyHostRowVersion(ctx context.Context, q queryer, hostID string, expectedRowVersion int64) error {
+	old, err := hostRecordByID(ctx, q, hostID)
+	if err != nil {
+		return err
+	}
+	if old.RowVersion != expectedRowVersion {
+		return ErrRowConflict
+	}
+	return nil
+}
+
+func normalizeGroupPathSegments(path string) ([]string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return nil, errors.New("分组路径不能以 / 开头或结尾")
+	}
+	segments := strings.Split(path, "/")
+	if len(segments)+1 > maxGroupDepth {
+		return nil, fmt.Errorf("分组路径最多 %d 层", maxGroupDepth-1)
+	}
+	for index, segment := range segments {
+		segment = strings.TrimSpace(segment)
+		if segment == "" {
+			return nil, errors.New("分组路径不能包含空段")
+		}
+		if strings.IndexFunc(segment, unicode.IsControl) >= 0 {
+			return nil, errors.New("分组名称不能包含控制字符")
+		}
+		segments[index] = segment
+	}
+	return segments, nil
+}
+
+// resolveGroupPathTx walks/creates each path segment inside the write transaction.
+func resolveGroupPathTx(ctx context.Context, q queryer, path string, createParents bool, now string) (string, error) {
+	segments, err := normalizeGroupPathSegments(path)
+	if err != nil {
+		return "", err
+	}
+	parentID := ""
+	for _, segment := range segments {
+		rows, err := q.QueryContext(ctx, `SELECT id, name FROM groups WHERE COALESCE(parent_id,'') = ?`, parentID)
+		if err != nil {
+			return "", err
+		}
+		var matches []string
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				return "", err
+			}
+			if strings.EqualFold(strings.TrimSpace(name), segment) {
+				matches = append(matches, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return "", err
+		}
+		rows.Close()
+		if len(matches) > 1 {
+			return "", ErrGroupAmbiguous
+		}
+		if len(matches) == 1 {
+			parentID = matches[0]
+			continue
+		}
+		hostRows, err := q.QueryContext(ctx, `SELECT name FROM hosts WHERE COALESCE(group_id,'') = ?`, parentID)
+		if err != nil {
+			return "", err
+		}
+		for hostRows.Next() {
+			var name string
+			if err := hostRows.Scan(&name); err != nil {
+				hostRows.Close()
+				return "", err
+			}
+			if strings.EqualFold(strings.TrimSpace(name), segment) {
+				hostRows.Close()
+				return "", ErrGroupPathConflict
+			}
+		}
+		if err := hostRows.Err(); err != nil {
+			hostRows.Close()
+			return "", err
+		}
+		hostRows.Close()
+		if !createParents {
+			return "", ErrGroupNotFound
+		}
+		depth, err := groupDepthForNewChild(ctx, q, parentID)
+		if err != nil {
+			return "", err
+		}
+		if depth > maxGroupDepth {
+			return "", ErrGroupDepth
+		}
+		sortOrder, err := nextGroupSortOrder(ctx, q, parentID)
+		if err != nil {
+			return "", err
+		}
+		newID := newUUIDv7()
+		if _, err := q.ExecContext(ctx, `INSERT INTO groups(id, parent_id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			newID, nullableString(parentID), segment, sortOrder, now, now); err != nil {
+			return "", mapSQLiteError(err)
+		}
+		parentID = newID
+	}
+	return parentID, nil
+}

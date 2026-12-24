@@ -162,22 +162,36 @@ func loadConfig(filenames ...string) ([]Config, error) {
 }
 
 func loadConfigFile(filenames ...string) ([]Config, string, error) {
-	var b []byte
-	var err error
-	var cfg []Config
+	if active, _, err := hostDatabaseMode(); err != nil {
+		return nil, "", err
+	} else if active {
+		return loadHostDatabaseConfig()
+	}
 	for _, filename := range filenames {
 		configPath := parsePath(filename)
-		b, err = os.ReadFile(configPath)
-		if err != nil {
+		if _, err := os.Stat(configPath); err != nil {
 			continue
 		}
-		err = yaml.Unmarshal(b, &cfg)
+		cfg, resolved, err := loadYAMLConfigFile(configPath)
 		if err != nil {
-			return nil, configPath, fmt.Errorf("%v: %v", configPath, err)
+			return nil, resolved, err
 		}
-		return cfg, configPath, nil
+		return cfg, resolved, nil
 	}
-	return cfg, "", fmt.Errorf("no config file found (searched: %s)", strings.Join(filenames, ", "))
+	return nil, "", fmt.Errorf("no config file found (searched: %s)", strings.Join(filenames, ", "))
+}
+
+func loadYAMLConfigFile(path string) ([]Config, string, error) {
+	configPath := parsePath(path)
+	b, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, configPath, err
+	}
+	var cfg []Config
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		return nil, configPath, fmt.Errorf("%v: %v", configPath, err)
+	}
+	return cfg, configPath, nil
 }
 
 func homeDir() string {

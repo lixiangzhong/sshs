@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lixiangzhong/sshs/pkg/hoststore"
 	"github.com/urfave/cli/v2"
 	"golang.org/x/crypto/ssh"
 )
@@ -19,13 +21,34 @@ type doctorIssue struct {
 }
 
 func DoctorAction(c *cli.Context) error {
+	writer := doctorWriter(c)
+	if explicit := strings.TrimSpace(c.String("yaml")); explicit != "" {
+		cfg, configPath, err := loadYAMLConfigFile(explicit)
+		if err != nil {
+			return cli.Exit(fmt.Sprintf("config: %v", err), 1)
+		}
+		fmt.Fprintln(writer, "mode: yaml")
+		fmt.Fprintf(writer, "config file: %s\n", configPath)
+		return reportDoctor(writer, cfg)
+	}
+	active, dbPath, err := hostDatabaseMode()
+	if err != nil {
+		return cli.Exit(fmt.Sprintf("config: %v", err), 1)
+	}
+	if active {
+		return doctorDatabase(writer, dbPath)
+	}
 	cfg, configPath, err := loadConfigFile(configFileList(configFilenames...)...)
 	if err != nil {
 		return cli.Exit(fmt.Sprintf("config: %v", err), 1)
 	}
 
-	writer := doctorWriter(c)
+	fmt.Fprintln(writer, "mode: yaml")
 	fmt.Fprintf(writer, "config file: %s\n", configPath)
+	return reportDoctor(writer, cfg)
+}
+
+func reportDoctor(writer io.Writer, cfg []Config) error {
 	issues := checkDoctorIssues(cfg)
 	if len(issues) == 0 {
 		fmt.Fprintln(writer, "status: ok")
@@ -37,6 +60,84 @@ func DoctorAction(c *cli.Context) error {
 		fmt.Fprintf(writer, "- %s\n", issue.Message)
 	}
 	return cli.Exit("doctor found issues", 1)
+}
+
+func doctorDatabase(writer io.Writer, dbPath string) error {
+	ctx := context.Background()
+	fmt.Fprintln(writer, "mode: database")
+	fmt.Fprintf(writer, "config file: %s\n", dbPath)
+	if key, _ := LoadMasterKey(); key != "" {
+		setCachedMasterKey(key)
+	}
+	var issues []doctorIssue
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		issues = append(issues, doctorIssue{Message: fmt.Sprintf("database: %v", err)})
+	} else if perm := info.Mode().Perm(); perm&0077 != 0 {
+		issues = append(issues, doctorIssue{Message: fmt.Sprintf("database file %s permissions %#o too open (expected 0600)", dbPath, perm)})
+	}
+	inspect, inspectErr := hoststore.Inspect(ctx, dbPath)
+	if inspectErr != nil {
+		issues = append(issues, doctorIssue{Message: fmt.Sprintf("database: %v", inspectErr)})
+	} else {
+		fmt.Fprintf(writer, "schema version: %d\n", inspect.SchemaVersion)
+		if inspect.Dirty {
+			issues = append(issues, doctorIssue{Message: "database schema migration is dirty; restore from ~/.sshs/backups/ or the original YAML"})
+		}
+		if inspect.SchemaVersion > inspect.LatestSchemaVersion {
+			issues = append(issues, doctorIssue{Message: fmt.Sprintf("database schema version %d is newer than this sshs binary (%d); upgrade sshs", inspect.SchemaVersion, inspect.LatestSchemaVersion)})
+		} else if inspect.SchemaVersion < inspect.LatestSchemaVersion {
+			issues = append(issues, doctorIssue{Message: fmt.Sprintf("database schema version %d requires migration by updated SSHS Desktop", inspect.SchemaVersion)})
+		}
+		masterKey, _ := LoadMasterKey()
+		if masterKey == "" {
+			issues = append(issues, doctorIssue{Message: "master key is not configured (keyring, master key file or SSHS_MASTER_KEY)"})
+		} else if !inspect.Dirty && inspect.SchemaVersion == inspect.LatestSchemaVersion {
+			store, openErr := hoststore.Open(ctx, hoststore.OpenOptions{Path: dbPath, MasterKey: masterKey, ReadOnly: true})
+			if openErr != nil {
+				issues = append(issues, doctorIssue{Message: describeHostDatabaseError(openErr, dbPath).Error()})
+			} else {
+				snapshot, snapErr := store.Snapshot(ctx)
+				if snapErr != nil {
+					issues = append(issues, doctorIssue{Message: describeHostDatabaseError(snapErr, dbPath).Error()})
+				} else {
+					hostCount, groupCount := countSnapshotNodes(snapshot.Entries)
+					fmt.Fprintf(writer, "hosts: %d groups: %d\n", hostCount, groupCount)
+					configs, convertErr := configsFromSnapshot(ctx, store, snapshot.Entries)
+					if convertErr != nil {
+						issues = append(issues, doctorIssue{Message: describeHostDatabaseError(convertErr, dbPath).Error()})
+					} else {
+						issues = append(issues, checkDoctorIssues(configs)...)
+					}
+				}
+				_ = store.Close()
+			}
+		}
+	}
+	issues = append(issues, checkMasterKeyBackend()...)
+	if len(issues) == 0 {
+		fmt.Fprintln(writer, "status: ok")
+		return nil
+	}
+	fmt.Fprintln(writer, "status: issue found")
+	for _, issue := range issues {
+		fmt.Fprintf(writer, "- %s\n", issue.Message)
+	}
+	return cli.Exit("doctor found issues", 1)
+}
+
+func countSnapshotNodes(entries []hoststore.TreeEntry) (hosts, groups int) {
+	for _, entry := range entries {
+		if entry.IsGroup {
+			groups++
+			childHosts, childGroups := countSnapshotNodes(entry.Children)
+			hosts += childHosts
+			groups += childGroups
+		} else {
+			hosts++
+		}
+	}
+	return hosts, groups
 }
 
 func doctorWriter(c *cli.Context) io.Writer {

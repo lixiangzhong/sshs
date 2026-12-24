@@ -36,8 +36,13 @@ func TestMain(m *testing.M) {
 	masterKeyFileResolver = func() (string, error) {
 		return filepath.Join(testRoot, "sshs", "master-key"), nil
 	}
+	previousDBResolver := hostDBPathResolver
+	hostDBPathResolver = func() (string, error) {
+		return filepath.Join(testRoot, "hosts.db"), nil
+	}
 
 	code := m.Run()
+	hostDBPathResolver = previousDBResolver
 	os.RemoveAll(testRoot)
 	os.Exit(code)
 }

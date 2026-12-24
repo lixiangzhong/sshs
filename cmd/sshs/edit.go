@@ -11,6 +11,11 @@ import (
 )
 
 func EditAction(c *cli.Context) error {
+	if active, path, err := hostDatabaseMode(); err != nil {
+		return cli.Exit(fmt.Sprintf("host database: %v", err), 1)
+	} else if active {
+		return cli.Exit(fmt.Sprintf("sshs edit is disabled while the host database is active (%s); edit hosts in SSHS Desktop", path), 1)
+	}
 	configPath, err := findTargetConfigFile(c)
 	if err != nil {
 		return cli.Exit(fmt.Sprintf("find config file: %v", err), 1)

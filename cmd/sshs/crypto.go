@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	encPrefix        = "ENC(v1:"
-	encSuffix        = ")"
-	saltLength       = 16
-	nonceLength      = 12
-	pbkdf2Rounds     = 100000
-	aesKeyLength     = 32
+	encPrefix              = "ENC(v1:"
+	encSuffix              = ")"
+	saltLength             = 16
+	nonceLength            = 12
+	pbkdf2Rounds           = 100000
+	aesKeyLength           = 32
 	keyringService         = "sshs"
 	keyringMasterKey       = "master-key"
 	keyringDefaultPassword = "default-password"
@@ -502,4 +502,3 @@ func PromptMasterKeyManual() (string, error) {
 	}
 	return readPasswordFromTerminal(stdinFd, "Enter Master Password: ")
 }
-

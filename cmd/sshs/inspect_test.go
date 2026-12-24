@@ -214,8 +214,8 @@ func TestFormatTCP(t *testing.T) {
 
 func TestFormatOSSpec(t *testing.T) {
 	d1 := map[string]string{
-		"os":          "Ubuntu 24.04",
-		"uptime_sec":  "2764800",
+		"os":         "Ubuntu 24.04",
+		"uptime_sec": "2764800",
 	}
 	if got := formatOSSpec(d1); got != "Ubuntu 24.04 (32d)" {
 		t.Errorf("formatOSSpec = %q, want Ubuntu 24.04 (32d)", got)

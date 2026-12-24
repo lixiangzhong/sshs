@@ -253,4 +253,3 @@ func Test_AfterActionAutoEncryptsPlaintext(t *testing.T) {
 
 	setCachedMasterKey("")
 }
-

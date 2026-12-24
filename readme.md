@@ -1,6 +1,6 @@
 # sshs
 
-不想反复输入 ssh、scp 密码时，可以用 `sshs` 通过配置文件管理主机，并完成 ssh 登录、文件传输、端口转发、SOCKS5 代理、批量命令执行，以及非交互的主机列表查看（list）与批量巡检（inspect）。
+不想反复输入 ssh、scp 密码时，可以用 `sshs` 通过配置文件或与 SSHS Desktop 共用的 SQLite 主机数据库（`~/.sshs/hosts.db`）管理主机，并完成 ssh 登录、文件传输、端口转发、SOCKS5 代理、批量命令执行，以及非交互的主机列表查看（list）与批量巡检（inspect）。
 
 本项目 terminal ui 参考了 https://github.com/yinheli/sshw
 
@@ -13,6 +13,10 @@ go install github.com/lixiangzhong/sshs/cmd/sshs@latest
 或从 [GitHub Releases](https://github.com/lixiangzhong/sshs/releases) 下载对应平台的二进制（linux/darwin/windows × amd64/arm64），解压后放入 PATH 即可。
 
 ## configuration
+
+`sshs` 优先使用与 SSHS Desktop 共用的主机数据库 `~/.sshs/hosts.db`（SQLite）。该文件存在时自动进入**只读数据库模式**，忽略下面的 YAML 配置，也不会主动建库、写库或迁移 schema；不存在时沿用旧版 YAML 发现顺序。需要新增、修改或删除主机请使用 SSHS Desktop；没有 `hosts.db` 时仍可继续用 YAML。
+
+### 旧版 YAML 模式（没有 `~/.sshs/hosts.db` 时）
 
 `sshs` 会依次查找当前目录和用户家目录下的配置文件：
 
@@ -61,11 +65,29 @@ vi ~/.sshs.yaml
 > ```
 >
 > 配置中写明的 `password` 优先；未配置钥匙串默认密码时行为不变。
-> 该回退只支持系统钥匙串：无桌面的 Linux 服务器请在配置中直接写 `password`（`password` 与 `passphrase` 均可用主口令加密为 `ENC(v1:...)`）。
+> 该回退只支持系统钥匙串：无桌面的 Linux 服务器请在配置中直接写 `password`（`password` 与 `passphrase` 均可用主口令加密为 `ENC(v1:...)`）。CLI 保留此回退；新版 SSHS Desktop 已不再读取系统钥匙串或默认密码。
+
+### 主机数据库模式（`~/.sshs/hosts.db`）
+
+当 `~/.sshs/hosts.db` 存在时，`sshs` 固定以只读方式打开它（`mode=ro&query_only=ON`），忽略当前目录与家目录的 YAML 候选：
+
+- **不写库、不迁移、不备份**：`list`、`inspect`、`graph`、登录、`exec`、`cp`、`forward`、`listen`、`socks5`、`run` 均读取数据库快照（空分组在列表与选择器中跳过）；以 `mode=ro&query_only=ON` 打开，不修改 `hosts.db`、不执行 schema 迁移、不生成备份，也不写入旧 YAML。
+- **主密钥**：使用 CLI 既有的主密钥来源（`SSHS_MASTER_KEY`、系统钥匙串、`SSHS_MASTER_KEY_FILE`/`~/.config/sshs/master-key`），需与桌面端解锁数据库的主密码一致；DB 模式下不会自动创建或提示设置新主密码，缺失或不匹配直接报错。`sshs master-key`、`sshs keyring`、`sshs dec`/`decrypt`、`sshs skill` 不依赖数据库解锁，仍可正常使用（`sshs master-key status` 可核对当前来源；请勿随意 `set`/`delete` 成与数据库不同的主密码，否则会与桌面端数据库校验器不匹配）；CLI 保留 `sshs/default-password` 回退，但**不校验 SSH 主机密钥，也不读写 `host_keys`**。
+- **Schema 校验**：打开前只读检查 `PRAGMA quick_check`、`schema_migrations` 与主密钥校验器；`dirty=true`、损坏或 schema 版本高于当前 CLI 时 fail-closed 报错（提示从 `~/.sshs/backups/` 恢复或升级 CLI）；版本低于 CLI 支持区间时提示先打开新版 SSHS Desktop 完成数据库迁移。CLI 永不执行 schema 迁移。
+- **`sshs edit` 与自动加密**：数据库模式下 `sshs edit` 被禁用并提示改用 SSHS Desktop；`AutoEncryptAction`（自动加密流程）关闭，绝不隐式改写旧 YAML。
+- **`sshs doctor`**：默认检查数据库（`mode: database`，校验数据库文件权限、schema 版本与 dirty、`quick_check`、主密钥与重复主机/私钥/密文/跳板链，不检查 `host_keys`）；`sshs doctor --yaml <path>` 可显式检查某个 YAML 文件（`mode: yaml`）。
+- **跳板机**：数据库中跳板机是共享可见主机引用；CLI 读取时沿 `jumper_id` 还原为外→内的嵌套跳板链并沿用既有拨号顺序（最外层跳板 → 内层跳板 → 目标主机）。首次迁移旧 YAML 时，内联跳板会按规范化字段去重并转为根级可见主机，因此 `sshs list` 可能列出新增的跳板主机条目。
+
+### 主机数据库的备份、恢复与降级
+
+- **升级顺序与主密码**：先升级 `sshs` CLI 到支持数据库模式的版本，再升级 SSHS Desktop；由桌面端首次启动创建 `~/.sshs/hosts.db` 并迁移旧 YAML 与旧 `~/.sshs/known_hosts`（原文件只读留档，旧 `known_hosts` 含 `@revoked`、`@cert-authority`、通配符或否定模式时桌面端 fail-closed 阻断建库）。旧桌面端用户升级前请先用 `sshs master-key status` 确认主密码来源，再到系统钥匙串（service `sshs`、account `master-key`）或 `~/.config/sshs/master-key` 核对并记住原主密码，迁移含 `ENC(v1:...)` 的 YAML 时需要它。
+- **自动备份**：桌面端在 MCP 写前、schema 升级前、手动「从 YAML 导入」前将数据库在线备份到 `~/.sshs/backups/`（目录 `0700`、文件 `0600`，命名 `hosts.<UTC时间戳>-<4B随机hex>.db`，包含 `host_keys`，保留最近 20 份）；CLI 在数据库模式下不创建备份。
+- **手动恢复**：完全退出桌面端与所有正在运行的 `sshs` CLI → 删除或移走损坏的 `~/.sshs/hosts.db` 及同目录 `hosts.db-wal`、`hosts.db-shm` → 将 `~/.sshs/backups/` 中最新的完好 `.db` 快照复制为 `~/.sshs/hosts.db`（权限 `0600`）→ 重新启动桌面端输入主密码解锁。`host_keys` 随备份一并回滚，若服务器在备份后轮换过主机密钥，恢复后首次连接会要求重新确认主机密钥。
+- **降级**：原 YAML 与旧 `~/.sshs/known_hosts` 保持只读留档；降级回旧版 CLI 或旧版桌面端会回退读取旧 YAML，SQLite 中新增或修改的数据不会回流。如需回迁，请先在桌面端「应用设置 → 主机数据库 → 导出 YAML」导出新 YAML 文件，再让旧版读取。
 
 ### 密码加密与安全防护
 
-为了防止 AI Agent 或其他第三方应用扫描读取配置文件中的明文凭据，支持使用主口令将 `password` 与 `passphrase` 加密存储为 `ENC(v1:...)`。明文仍可兼容读取，保存或自动加密时会转为密文；旧版本 sshs 会把密文口令当作字面量，升级配置后请同步升级 CLI 与桌面端。主口令按以下优先级读取，保存时优先系统钥匙串、不可用则自动落盘 0600 文件：
+为了防止 AI Agent 或其他第三方应用扫描读取配置文件中的明文凭据，支持使用主口令将 `password` 与 `passphrase` 加密存储为 `ENC(v1:...)`。明文仍可兼容读取，YAML 模式下保存或自动加密时会转为密文（存在 `~/.sshs/hosts.db` 时 CLI 只读数据库，不执行自动加密也不改写 YAML）；旧版本 sshs 会把密文口令当作字面量，升级配置后请同步升级 CLI 与桌面端。主口令按以下优先级读取，保存时优先系统钥匙串、不可用则自动落盘 0600 文件：
 
 | 优先级 | 主密码后端 | 适用场景 |
 | --- | --- | --- |
@@ -74,7 +96,7 @@ vi ~/.sshs.yaml
 | 3 | 主密码文件（`SSHS_MASTER_KEY_FILE`，默认 `~/.config/sshs/master-key`，权限 0600） | 无桌面的 Linux 服务器、容器 |
 
 ```sh
-# 1. 自动加密与日常使用：无需手动执行加密命令
+# 1. 自动加密与日常使用（仅无库的 YAML 模式）：无需手动执行加密命令
 #    - 使用 `sshs edit` 编辑保存时，自动全量加密落盘；
 #    - 外部手动修改配置写入明文后，执行任何 sshs 命令退出时，系统均会自动将明文加密存盘；
 #    - 日常使用完全免密秒连（自动从主密码后端静默获取主口令并在内存解密）。
@@ -186,15 +208,18 @@ sshs server1
 sshs edit
 ```
 
+存在 `~/.sshs/hosts.db` 时本命令被禁用并提示改用 SSHS Desktop（数据库模式只读）；以下流程仅适用于无库的 YAML 模式。
+
 `edit` 打开编辑器前强制要求在终端手动输入 Master Key 认证身份，验证通过后自动将 `ENC(v1:...)` 密文密码与私钥口令解密为明文供直观核对与修改（口令错误直接拦截，绝不暴露配置）；保存并退出编辑器后，自动全量加密落盘，兼顾易用与磁盘凭据安全。临时文件严格采用 `0600` 权限并在退出后立即清除。
 
 ### 诊断配置
 
 ```sh
-sshs doctor
+sshs doctor                 # 默认检查当前生效来源（优先主机数据库）
+sshs doctor --yaml ~/.sshs.yaml   # 显式检查指定 YAML 文件
 ```
 
-`doctor` 会输出当前加载到的配置文件路径，并检查配置中是否存在重复的 `host:port`；加密的 `password`/`passphrase` 会先用主口令解密验证，私钥解析与权限检查使用解密后的私钥口令。
+`doctor` 默认检查当前生效来源：存在 `~/.sshs/hosts.db` 时输出 `mode: database` 与数据库路径，检查文件权限、schema 版本与 `dirty`、`quick_check`、主密钥解锁、重复 `host:port`、私钥、加密的 `password`/`passphrase` 与跳板链（CLI 不检查主机密钥、不读写 `host_keys`）；无库时输出 `mode: yaml` 与配置文件路径并沿用 YAML 检查。显式传 `--yaml <path>` 时始终检查指定 YAML 文件。
 
 ### 执行一次远程命令
 
@@ -369,6 +394,8 @@ OPTIONS:
 
 - `user` 为空时默认使用 `root`。
 - `port` 为空或小于等于 0 时默认使用 `22`。
+- 存在 `~/.sshs/hosts.db` 时优先只读数据库、忽略 YAML，`sshs edit` 不可用；主机增删改与导出请使用 SSHS Desktop。
+- 旧 YAML 与旧 `~/.sshs/known_hosts` 在桌面端首次迁移后保持只读留档，后续不再被新版读取。
 - `exec` 默认不申请 TTY，适合执行一次性命令；需要交互的命令建议直接用 `sshs` 登录后执行。
 - `local_run` 会直接执行本地命令，不会通过 shell 解析复杂的管道或重定向。
 - `run` 中的远程命令会写入同一个 shell session，前面的 `cd` 会影响后续命令。

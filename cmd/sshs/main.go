@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 
@@ -8,7 +9,7 @@ import (
 )
 
 // version 默认值供本地直接编译使用；发版时由 GoReleaser 通过 -ldflags 注入 tag 版本号
-var version = "1.29.0"
+var version = "1.30.0"
 
 func main() {
 	log.SetFlags(0)
@@ -167,7 +168,7 @@ scripts:
 						Value:   0,
 					},
 				},
-				Action:    ExecAction,
+				Action: ExecAction,
 			},
 			{
 				Name:      "forward",
@@ -232,8 +233,14 @@ scripts:
 			{
 				Name:      "doctor",
 				Usage:     "check sshs config",
-				UsageText: "sshs doctor",
-				Action:    DoctorAction,
+				UsageText: "sshs doctor [--yaml <path>]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:  "yaml",
+						Usage: "check an explicit YAML config file instead of the host database",
+					},
+				},
+				Action: DoctorAction,
 			},
 			{
 				Name:      "master-key",
@@ -271,10 +278,21 @@ func BeforeAction(c *cli.Context) error {
 	case "dec", "decrypt", "master-key", "keyring", "skill":
 		return nil
 	}
+	active, _, err := hostDatabaseMode()
+	if err != nil {
+		return fmt.Errorf("host database: %w", err)
+	}
+	if active {
+		// Database mode never prompts for or persists a new master key; it only
+		// uses an existing configured source and lets commands fail closed on mismatch.
+		if key, _ := LoadMasterKey(); key != "" {
+			setCachedMasterKey(key)
+		}
+		return nil
+	}
 	return EnsureMasterKey()
 }
 
 func AfterAction(c *cli.Context) error {
 	return AutoEncryptAction(c)
 }
-

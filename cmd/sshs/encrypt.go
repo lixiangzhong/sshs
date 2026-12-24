@@ -222,6 +222,10 @@ func writeFileAtomic(targetFile string, data []byte, mode os.FileMode) error {
 // 注意：自动加密只使用持久化主密码，忽略 SSHS_MASTER_KEY 环境变量，避免临时注入的主密码把配置
 // 加密成其他环境无法解密的内容。
 func AutoEncryptAction(c *cli.Context) error {
+	if active, _, err := hostDatabaseMode(); err != nil || active {
+		// Database mode never rewrites legacy YAML files implicitly.
+		return nil
+	}
 	cmd := ""
 	if c.Command != nil {
 		cmd = c.Command.Name
@@ -360,4 +364,3 @@ func readMasterKeyInput(c *cli.Context) (string, error) {
 	}
 	return readConfirmedPassword(stdinFd)
 }
-

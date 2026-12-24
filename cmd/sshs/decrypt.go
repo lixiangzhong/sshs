@@ -134,9 +134,10 @@ func DecryptContent(data []byte, masterKey string) ([]byte, error) {
 // 流程：
 // 1. 先提示在终端手动输入 Master Password 进行认证；
 // 2. 检查是否有 stdin 输入（管道或重定向文件）；
-//    - 若有 stdin，直接读取输入内容；
-//    - 若无 stdin 且未提供参数，则提示用户输入 ENC(v1:...) 格式密文；
-//    - 若提供参数，则直接使用参数中的内容；
+//   - 若有 stdin，直接读取输入内容；
+//   - 若无 stdin 且未提供参数，则提示用户输入 ENC(v1:...) 格式密文；
+//   - 若提供参数，则直接使用参数中的内容；
+//
 // 3. 解密并将明文输出至 stdout。
 func DecryptAction(c *cli.Context) error {
 	// 1. 先提示输入主密码

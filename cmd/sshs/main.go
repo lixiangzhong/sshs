@@ -9,7 +9,7 @@ import (
 )
 
 // version 默认值供本地直接编译使用；发版时由 GoReleaser 通过 -ldflags 注入 tag 版本号
-var version = "1.31.0"
+var version = "1.32.0"
 
 func main() {
 	log.SetFlags(0)

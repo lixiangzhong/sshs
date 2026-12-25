@@ -5,13 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"slices"
 )
@@ -33,7 +30,7 @@ func (s *Store) UpsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 			if err != nil {
 				return err
 			}
-			if depth > maxGroupDepth {
+			if depth > MaxGroupDepth {
 				return ErrGroupDepth
 			}
 			sortOrder, err := nextGroupSortOrder(ctx, tx, parentID)
@@ -73,7 +70,7 @@ func (s *Store) UpsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 // UpsertHost creates or replaces one host row under global revision protection.
 // HostEdit is the full desired state: an empty JumperID clears the jumper.
 func (s *Store) UpsertHost(ctx context.Context, expectedRevision int64, edit HostEdit) (int64, error) {
-	normalized, err := normalizeHostEdit(edit)
+	normalized, err := NormalizeHostEdit(edit)
 	if err != nil {
 		return 0, err
 	}
@@ -363,84 +360,6 @@ func (s *Store) runWrite(ctx context.Context, expectedRevision *int64, fn func(t
 	return current + 1, nil
 }
 
-func normalizeGroupName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", errors.New("名称不能为空或包含控制字符")
-	}
-	return name, nil
-}
-
-func normalizeTags(tags []string) ([]string, error) {
-	normalized := make([]string, 0, min(len(tags), maxHostTags))
-	seen := make(map[string]bool, min(len(tags), maxHostTags))
-	for _, value := range tags {
-		value = strings.TrimSpace(value)
-		if value == "" || !utf8.ValidString(value) || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			return nil, errors.New("标签不能为空或包含控制字符")
-		}
-		if utf8.RuneCountInString(value) > maxTagRunes {
-			return nil, fmt.Errorf("每个标签最多 %d 个字符", maxTagRunes)
-		}
-		key := strings.ToLower(value)
-		if !seen[key] {
-			if len(normalized) == maxHostTags {
-				return nil, fmt.Errorf("每台主机最多 %d 个标签", maxHostTags)
-			}
-			seen[key] = true
-			normalized = append(normalized, value)
-		}
-	}
-	return normalized, nil
-}
-
-func normalizeHostEdit(edit HostEdit) (HostEdit, error) {
-	edit.Name = strings.TrimSpace(edit.Name)
-	if edit.Name == "" || strings.IndexFunc(edit.Name, unicode.IsControl) >= 0 {
-		return edit, errors.New("名称不能为空或包含控制字符")
-	}
-	edit.Host = strings.TrimSpace(edit.Host)
-	edit.User = strings.TrimSpace(edit.User)
-	if strings.IndexFunc(edit.User, func(value rune) bool { return unicode.IsSpace(value) || unicode.IsControl(value) }) >= 0 {
-		return edit, errors.New("用户名不能包含空白或控制字符")
-	}
-	if edit.User == "" {
-		edit.User = defaultUser
-	}
-	if edit.Port == 0 {
-		edit.Port = defaultPort
-	}
-	if err := validateHost(edit.Host, edit.Port); err != nil {
-		return edit, err
-	}
-	edit.KeyPath = strings.TrimSpace(edit.KeyPath)
-	if strings.ContainsRune(edit.KeyPath, 0) {
-		return edit, errors.New("私钥路径无效")
-	}
-	edit.PassphraseEnc = strings.TrimSpace(edit.PassphraseEnc)
-	tags, err := normalizeTags(edit.Tags)
-	if err != nil {
-		return edit, err
-	}
-	edit.Tags = tags
-	return edit, nil
-}
-
-func validateHost(hostname string, port int) error {
-	if hostname == "" || strings.ContainsAny(hostname, "/\\[]@") || strings.IndexFunc(hostname, func(value rune) bool { return unicode.IsSpace(value) || unicode.IsControl(value) }) >= 0 {
-		return errors.New("主机地址不能为空，且不能包含协议、路径、空白或控制字符")
-	}
-	if strings.Contains(hostname, ":") {
-		if _, err := netip.ParseAddr(hostname); err != nil {
-			return errors.New("IPv6 地址无效；端口请填写在端口字段")
-		}
-	}
-	if port < 1 || port > maxPort {
-		return fmt.Errorf("端口必须在 1 至 %d 之间", maxPort)
-	}
-	return nil
-}
-
 func nullableString(value string) any {
 	if value == "" {
 		return nil
@@ -584,7 +503,7 @@ func groupAncestorCount(ctx context.Context, q queryer, groupID string) (int, er
 		}
 		seen[current] = true
 		count++
-		if count > maxGroupDepth+1 {
+		if count > MaxGroupDepth+1 {
 			return 0, ErrGroupDepth
 		}
 		var parent sql.NullString
@@ -622,7 +541,7 @@ func groupSubtreeHeight(ctx context.Context, q queryer, groupID string) (int, er
 		if seen[id] {
 			return 0, ErrGroupCycle
 		}
-		if depth > maxGroupDepth {
+		if depth > MaxGroupDepth {
 			return 0, ErrGroupDepth
 		}
 		seen[id] = true
@@ -678,7 +597,7 @@ func validateGroupMove(ctx context.Context, q queryer, groupID, newParentID stri
 	if err != nil {
 		return err
 	}
-	if parentDepth+1+height > maxGroupDepth {
+	if parentDepth+1+height > MaxGroupDepth {
 		return ErrGroupDepth
 	}
 	return nil
@@ -718,7 +637,7 @@ func validateJumperGraph(ctx context.Context, q queryer) error {
 			}
 			seen[next] = true
 			hops++
-			if hops > maxJumperDepth {
+			if hops > MaxJumperDepth {
 				return ErrJumperDepth
 			}
 			current = next

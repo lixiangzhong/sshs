@@ -7,13 +7,20 @@ import (
 )
 
 const (
-	defaultPort    = 22
-	defaultUser    = "root"
-	maxJumperDepth = 64
-	maxGroupDepth  = 64
-	maxHostTags    = 20
-	maxTagRunes    = 32
-	maxPort        = 65535
+	// DefaultPort is the implicit SSH port for hosts and jump hops.
+	DefaultPort = 22
+	// DefaultUser is the implicit login user for hosts and jump hops.
+	DefaultUser = "root"
+	// MaxPort is the highest valid SSH port.
+	MaxPort = 65535
+	// MaxHostTags caps the number of tags attached to one host.
+	MaxHostTags = 20
+	// MaxTagRunes caps the length of one tag in Unicode code points.
+	MaxTagRunes = 32
+	// MaxGroupDepth caps nested group levels.
+	MaxGroupDepth = 64
+	// MaxJumperDepth caps jump hops in one chain.
+	MaxJumperDepth = 64
 )
 
 var (

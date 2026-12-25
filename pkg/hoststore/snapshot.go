@@ -300,7 +300,7 @@ func resolveChainFromMap(hosts map[string]HostRecord, hostID string) ([]HostReco
 		if !ok {
 			return nil, ErrCorruptDatabase
 		}
-		if len(reverse) >= maxJumperDepth {
+		if len(reverse) >= MaxJumperDepth {
 			return nil, ErrJumperDepth
 		}
 		seen[current] = true

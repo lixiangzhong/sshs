@@ -123,9 +123,9 @@ func (s *Store) CheckHostKeyByAddress(ctx context.Context, host string, effectiv
 		return HostKeyCheckResult{}, err
 	}
 	if effectivePort <= 0 {
-		effectivePort = defaultPort
+		effectivePort = DefaultPort
 	}
-	if effectivePort > maxPort {
+	if effectivePort > MaxPort {
 		return HostKeyCheckResult{}, errors.New("端口超出范围")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT k.host_id, k.key_type, k.public_key, k.fingerprint

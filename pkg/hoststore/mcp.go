@@ -3,10 +3,7 @@ package hoststore
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"strings"
-	"unicode"
 )
 
 // AddHostOptions configures a path-based MCP host creation.
@@ -44,7 +41,7 @@ type HostPatch struct {
 
 // AddHostAtPath creates one host under groupPath, optionally creating missing groups.
 func (s *Store) AddHostAtPath(ctx context.Context, options AddHostOptions) (int64, error) {
-	normalized, err := normalizeHostEdit(HostEdit{
+	normalized, err := NormalizeHostEdit(HostEdit{
 		Name: options.Name, Host: options.Host, User: options.User, Port: options.Port,
 		KeyPath: options.KeyPath, PasswordEnc: options.PasswordEnc, PassphraseEnc: options.PassphraseEnc,
 		Tags: options.Tags, JumperID: options.JumperID,
@@ -117,7 +114,7 @@ func (s *Store) UpdateHostByRowVersion(ctx context.Context, hostID string, expec
 		if patch.JumperID != nil {
 			edit.JumperID = *patch.JumperID
 		}
-		normalized, err := normalizeHostEdit(edit)
+		normalized, err := NormalizeHostEdit(edit)
 		if err != nil {
 			return err
 		}
@@ -170,34 +167,9 @@ func verifyHostRowVersion(ctx context.Context, q queryer, hostID string, expecte
 	return nil
 }
 
-func normalizeGroupPathSegments(path string) ([]string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
-		return nil, errors.New("分组路径不能以 / 开头或结尾")
-	}
-	segments := strings.Split(path, "/")
-	if len(segments)+1 > maxGroupDepth {
-		return nil, fmt.Errorf("分组路径最多 %d 层", maxGroupDepth-1)
-	}
-	for index, segment := range segments {
-		segment = strings.TrimSpace(segment)
-		if segment == "" {
-			return nil, errors.New("分组路径不能包含空段")
-		}
-		if strings.IndexFunc(segment, unicode.IsControl) >= 0 {
-			return nil, errors.New("分组名称不能包含控制字符")
-		}
-		segments[index] = segment
-	}
-	return segments, nil
-}
-
 // resolveGroupPathTx walks/creates each path segment inside the write transaction.
 func resolveGroupPathTx(ctx context.Context, q queryer, path string, createParents bool, now string) (string, error) {
-	segments, err := normalizeGroupPathSegments(path)
+	segments, err := NormalizeGroupPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -257,7 +229,7 @@ func resolveGroupPathTx(ctx context.Context, q queryer, path string, createParen
 		if err != nil {
 			return "", err
 		}
-		if depth > maxGroupDepth {
+		if depth > MaxGroupDepth {
 			return "", ErrGroupDepth
 		}
 		sortOrder, err := nextGroupSortOrder(ctx, q, parentID)

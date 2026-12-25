@@ -75,7 +75,7 @@ type HostKeyRecord = HostKey
 // NormalizeHostAddress returns the OpenSSH normalized address for host:port.
 func NormalizeHostAddress(host string, port int) string {
 	if port <= 0 {
-		port = defaultPort
+		port = DefaultPort
 	}
 	return knownhosts.Normalize(net.JoinHostPort(host, strconv.Itoa(port)))
 }
@@ -129,18 +129,6 @@ type importHostSeed struct {
 	tags            []string
 }
 
-type importHostState struct {
-	ID              string
-	name            string
-	host            string
-	user            string
-	port            int
-	keyPath         string
-	passwordPlain   string
-	passphrasePlain string
-	jumperID        string
-}
-
 type pendingChain struct {
 	hostIndex int
 	jumper    *ImportNode
@@ -148,7 +136,7 @@ type pendingChain struct {
 
 type importBuilder struct {
 	prepared     *preparedImport
-	states       []importHostState
+	states       []hostSeedMatch
 	pending      []pendingChain
 	rootHostNext int64
 }
@@ -171,7 +159,7 @@ func prepareImport(payload ImportPayload, hostKeysByAddress map[string][]HostKey
 			if err != nil {
 				return nil, err
 			}
-			if match := builder.findMatch(seed, prevID, builder.prepared.Hosts[pending.hostIndex].ID); match >= 0 {
+			if match := findHostSeedMatch(builder.states, seed, prevID, builder.prepared.Hosts[pending.hostIndex].ID); match >= 0 {
 				prevID = builder.states[match].ID
 				continue
 			}
@@ -191,21 +179,21 @@ func prepareImport(payload ImportPayload, hostKeysByAddress map[string][]HostKey
 				SortOrder:     sortOrder,
 				RowVersion:    1,
 			})
-			builder.states = append(builder.states, importHostState{
+			builder.states = append(builder.states, hostSeedMatch{
 				ID:              newID,
-				name:            seed.name,
-				host:            seed.host,
-				user:            seed.user,
-				port:            seed.port,
-				keyPath:         seed.keyPath,
-				passwordPlain:   seed.passwordPlain,
-				passphrasePlain: seed.passphrasePlain,
-				jumperID:        prevID,
+				JumperID:        prevID,
+				Name:            seed.name,
+				Host:            seed.host,
+				User:            seed.user,
+				Port:            seed.port,
+				KeyPath:         seed.keyPath,
+				PasswordPlain:   seed.passwordPlain,
+				PassphrasePlain: seed.passphrasePlain,
 			})
 			prevID = newID
 		}
 		builder.prepared.Hosts[pending.hostIndex].JumperID = prevID
-		builder.states[pending.hostIndex].jumperID = prevID
+		builder.states[pending.hostIndex].JumperID = prevID
 	}
 	if err := builder.validateGraph(); err != nil {
 		return nil, err
@@ -217,7 +205,7 @@ func prepareImport(payload ImportPayload, hostKeysByAddress map[string][]HostKey
 }
 
 func (b *importBuilder) walk(nodes []ImportNode, groupID string, depth int, codec SecretCodec) error {
-	if depth > maxGroupDepth {
+	if depth > MaxGroupDepth {
 		return ErrGroupDepth
 	}
 	var groupOrder, hostOrder int64
@@ -260,15 +248,15 @@ func (b *importBuilder) walk(nodes []ImportNode, groupID string, depth int, code
 			RowVersion:    1,
 			Tags:          seed.tags,
 		})
-		b.states = append(b.states, importHostState{
+		b.states = append(b.states, hostSeedMatch{
 			ID:              hostID,
-			name:            seed.name,
-			host:            seed.host,
-			user:            seed.user,
-			port:            seed.port,
-			keyPath:         seed.keyPath,
-			passwordPlain:   seed.passwordPlain,
-			passphrasePlain: seed.passphrasePlain,
+			Name:            seed.name,
+			Host:            seed.host,
+			User:            seed.user,
+			Port:            seed.port,
+			KeyPath:         seed.keyPath,
+			PasswordPlain:   seed.passwordPlain,
+			PassphrasePlain: seed.passphrasePlain,
 		})
 		if node.Jumper != nil {
 			hop := *node.Jumper
@@ -284,7 +272,7 @@ func prepareImportHost(node ImportNode, codec SecretCodec, includeTags bool) (im
 	if includeTags {
 		tags = node.Tags
 	}
-	normalized, err := normalizeHostEdit(HostEdit{
+	normalized, err := NormalizeHostEdit(HostEdit{
 		Name:    node.Name,
 		Host:    node.Host,
 		User:    node.User,
@@ -337,21 +325,6 @@ func sealImportSecret(codec SecretCodec, raw string) (plain, encrypted string, e
 	return plain, encrypted, nil
 }
 
-func (b *importBuilder) findMatch(seed importHostSeed, prevID, excludeHostID string) int {
-	for index := range b.states {
-		state := b.states[index]
-		if state.ID == excludeHostID || state.jumperID != prevID {
-			continue
-		}
-		if state.name == seed.name && state.host == seed.host && state.user == seed.user &&
-			state.port == seed.port && state.keyPath == seed.keyPath &&
-			state.passwordPlain == seed.passwordPlain && state.passphrasePlain == seed.passphrasePlain {
-			return index
-		}
-	}
-	return -1
-}
-
 func (b *importBuilder) validateGraph() error {
 	jumpers := make(map[string]string, len(b.prepared.Hosts))
 	for _, host := range b.prepared.Hosts {
@@ -374,7 +347,7 @@ func (b *importBuilder) validateGraph() error {
 			}
 			seen[next] = true
 			hops++
-			if hops > maxJumperDepth {
+			if hops > MaxJumperDepth {
 				return ErrJumperDepth
 			}
 			current = next

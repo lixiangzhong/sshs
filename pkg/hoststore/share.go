@@ -51,19 +51,6 @@ type SharedHostPreview struct {
 	Hops []SharedHostPlanHop
 }
 
-type sharedHostState struct {
-	id          string
-	jumperID    string
-	name        string
-	host        string
-	user        string
-	port        int
-	keyPath     string
-	password    string
-	passphrase  string
-	unmatchable bool
-}
-
 type sharedHopPlan struct {
 	Reuse      bool
 	ExistingID string
@@ -145,7 +132,7 @@ func (s *Store) ImportSharedHost(ctx context.Context, options SharedHostImportOp
 }
 
 func seedToHostEdit(seed importHostSeed, groupID, jumperID string, tags []string) (HostEdit, error) {
-	return normalizeHostEdit(HostEdit{
+	return NormalizeHostEdit(HostEdit{
 		GroupID:       groupID,
 		Name:          seed.name,
 		Host:          seed.host,
@@ -174,7 +161,7 @@ func (s *Store) planSharedImport(ctx context.Context, target SharedHostInput, co
 		}
 		seen[hop] = true
 		hops = append(hops, hop)
-		if len(hops) > maxJumperDepth {
+		if len(hops) > MaxJumperDepth {
 			return plan, ErrJumperDepth
 		}
 	}
@@ -194,10 +181,10 @@ func (s *Store) planSharedImport(ctx context.Context, target SharedHostInput, co
 		}
 		planned := sharedHopPlan{Seed: seed}
 		if matching {
-			if match := findSharedHostMatch(states, seed, prevID); match >= 0 {
+			if match := findHostSeedMatch(states, seed, prevID, ""); match >= 0 {
 				planned.Reuse = true
-				planned.ExistingID = states[match].id
-				prevID = states[match].id
+				planned.ExistingID = states[match].ID
+				prevID = states[match].ID
 			} else {
 				matching = false
 			}
@@ -207,12 +194,12 @@ func (s *Store) planSharedImport(ctx context.Context, target SharedHostInput, co
 	return plan, nil
 }
 
-func (s *Store) sharedImportStates(ctx context.Context, codec SecretCodec) ([]sharedHostState, error) {
+func (s *Store) sharedImportStates(ctx context.Context, codec SecretCodec) ([]hostSeedMatch, error) {
 	hosts, err := loadHosts(ctx, s.db, map[string][]string{})
 	if err != nil {
 		return nil, err
 	}
-	states := make([]sharedHostState, 0, len(hosts))
+	states := make([]hostSeedMatch, 0, len(hosts))
 	for _, record := range hosts {
 		password, passwordOK, err := decryptExistingSecret(codec, record.PasswordEnc)
 		if err != nil {
@@ -224,53 +211,38 @@ func (s *Store) sharedImportStates(ctx context.Context, codec SecretCodec) ([]sh
 		}
 		user := record.User
 		if user == "" {
-			user = defaultUser
+			user = DefaultUser
 		}
 		port := record.Port
 		if port <= 0 {
-			port = defaultPort
+			port = DefaultPort
 		}
-		states = append(states, sharedHostState{
-			id:          record.ID,
-			jumperID:    record.JumperID,
-			name:        strings.TrimSpace(record.Name),
-			host:        strings.TrimSpace(record.Host),
-			user:        strings.TrimSpace(user),
-			port:        port,
-			keyPath:     strings.TrimSpace(record.KeyPath),
-			password:    password,
-			passphrase:  passphrase,
-			unmatchable: !passwordOK || !passphraseOK,
+		states = append(states, hostSeedMatch{
+			ID:              record.ID,
+			JumperID:        record.JumperID,
+			Name:            strings.TrimSpace(record.Name),
+			Host:            strings.TrimSpace(record.Host),
+			User:            strings.TrimSpace(user),
+			Port:            port,
+			KeyPath:         strings.TrimSpace(record.KeyPath),
+			PasswordPlain:   password,
+			PassphrasePlain: passphrase,
+			Unmatchable:     !passwordOK || !passphraseOK,
 		})
 	}
 	return states, nil
 }
 
 func prepareSharedSeed(item SharedHostInput, codec SecretCodec) (importHostSeed, error) {
-	seed := importHostSeed{
-		name:    strings.TrimSpace(item.Name),
-		host:    strings.TrimSpace(item.Host),
-		user:    strings.TrimSpace(item.User),
-		keyPath: strings.TrimSpace(item.KeyPath),
-	}
-	if seed.user == "" {
-		seed.user = defaultUser
-	}
-	seed.port = item.Port
-	if seed.port <= 0 {
-		seed.port = defaultPort
-	}
-	passwordPlain, passwordEnc, err := sealImportSecret(codec, item.Password)
-	if err != nil {
-		return seed, err
-	}
-	passphrasePlain, passphraseEnc, err := sealImportSecret(codec, item.Passphrase)
-	if err != nil {
-		return seed, err
-	}
-	seed.passwordPlain, seed.passwordEnc = passwordPlain, passwordEnc
-	seed.passphrasePlain, seed.passphraseEnc = passphrasePlain, passphraseEnc
-	return seed, nil
+	return prepareImportHost(ImportNode{
+		Name:       item.Name,
+		Host:       item.Host,
+		User:       item.User,
+		Port:       item.Port,
+		KeyPath:    item.KeyPath,
+		Password:   item.Password,
+		Passphrase: item.Passphrase,
+	}, codec, false)
 }
 
 func decryptExistingSecret(codec SecretCodec, stored string) (string, bool, error) {
@@ -285,19 +257,4 @@ func decryptExistingSecret(codec SecretCodec, stored string) (string, bool, erro
 		return "", false, errors.New("无法解密既有主机凭据")
 	}
 	return plain, true, nil
-}
-
-func findSharedHostMatch(states []sharedHostState, seed importHostSeed, prevID string) int {
-	for index := range states {
-		state := states[index]
-		if state.unmatchable || state.jumperID != prevID {
-			continue
-		}
-		if state.name == seed.name && state.host == seed.host && state.user == seed.user &&
-			state.port == seed.port && state.keyPath == seed.keyPath &&
-			state.password == seed.passwordPlain && state.passphrase == seed.passphrasePlain {
-			return index
-		}
-	}
-	return -1
 }

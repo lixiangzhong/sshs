@@ -97,13 +97,13 @@ func doctorDatabase(writer io.Writer, dbPath string) error {
 			if openErr != nil {
 				issues = append(issues, doctorIssue{Message: describeHostDatabaseError(openErr, dbPath).Error()})
 			} else {
-				snapshot, snapErr := store.Snapshot(ctx)
+				data, snapErr := store.SnapshotWithSecrets(ctx)
 				if snapErr != nil {
 					issues = append(issues, doctorIssue{Message: describeHostDatabaseError(snapErr, dbPath).Error()})
 				} else {
-					hostCount, groupCount := countSnapshotNodes(snapshot.Entries)
+					hostCount, groupCount := countSnapshotNodes(data.Snapshot.Entries)
 					fmt.Fprintf(writer, "hosts: %d groups: %d\n", hostCount, groupCount)
-					configs, convertErr := configsFromSnapshot(ctx, store, snapshot.Entries)
+					configs, convertErr := configsFromSnapshot(data.Snapshot.Entries, data.Hosts)
 					if convertErr != nil {
 						issues = append(issues, doctorIssue{Message: describeHostDatabaseError(convertErr, dbPath).Error()})
 					} else {

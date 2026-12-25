@@ -69,11 +69,11 @@ func loadHostDatabaseConfig() ([]Config, string, error) {
 		return nil, path, describeHostDatabaseError(err, path)
 	}
 	defer store.Close()
-	snapshot, err := store.Snapshot(ctx)
+	data, err := store.SnapshotWithSecrets(ctx)
 	if err != nil {
 		return nil, path, describeHostDatabaseError(err, path)
 	}
-	configs, err := configsFromSnapshot(ctx, store, snapshot.Entries)
+	configs, err := configsFromSnapshot(data.Snapshot.Entries, data.Hosts)
 	if err != nil {
 		return nil, path, describeHostDatabaseError(err, path)
 	}
@@ -97,11 +97,11 @@ func describeHostDatabaseError(err error, path string) error {
 	}
 }
 
-func configsFromSnapshot(ctx context.Context, store *hoststore.Store, entries []hoststore.TreeEntry) ([]Config, error) {
+func configsFromSnapshot(entries []hoststore.TreeEntry, hosts map[string]hoststore.HostRecord) ([]Config, error) {
 	configs := make([]Config, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsGroup {
-			children, err := configsFromSnapshot(ctx, store, entry.Children)
+			children, err := configsFromSnapshot(entry.Children, hosts)
 			if err != nil {
 				return nil, err
 			}
@@ -112,9 +112,17 @@ func configsFromSnapshot(ctx context.Context, store *hoststore.Store, entries []
 			configs = append(configs, Config{Name: entry.Name, Children: children})
 			continue
 		}
-		resolved, err := store.ResolveHost(ctx, entry.ID)
-		if err != nil {
-			return nil, err
+		record, ok := hosts[entry.ID]
+		if !ok {
+			return nil, fmt.Errorf("%w: host %s missing from snapshot", hoststore.ErrCorruptDatabase, entry.ID)
+		}
+		chain := make([]hoststore.HostRecord, 0, len(entry.JumperChain))
+		for _, hop := range entry.JumperChain {
+			hopRecord, ok := hosts[hop.HostID]
+			if !ok {
+				return nil, fmt.Errorf("%w: jumper %s missing from snapshot", hoststore.ErrCorruptDatabase, hop.HostID)
+			}
+			chain = append(chain, hopRecord)
 		}
 		configs = append(configs, Config{
 			Name:       entry.Name,
@@ -122,9 +130,9 @@ func configsFromSnapshot(ctx context.Context, store *hoststore.Store, entries []
 			User:       entry.User,
 			Port:       entry.Port,
 			KeyPath:    entry.KeyPath,
-			Passphrase: resolved.Host.PassphraseEnc,
-			Password:   resolved.Host.PasswordEnc,
-			Jumper:     jumperConfigChain(resolved.JumperChain),
+			Passphrase: record.PassphraseEnc,
+			Password:   record.PasswordEnc,
+			Jumper:     jumperConfigChain(chain),
 		})
 	}
 	return configs, nil

@@ -101,6 +101,14 @@ type ResolvedHost struct {
 	JumperChain []HostRecord
 }
 
+// WriteResult is returned by snapshot-returning write methods. Snapshot is
+// read inside the same transaction after the revision bump, so it matches the
+// committed database state at Revision without a second full-table load.
+type WriteResult struct {
+	Revision int64
+	Snapshot TreeSnapshot
+}
+
 // DependentHost names a host that references another host as a jumper.
 type DependentHost struct {
 	ID   string

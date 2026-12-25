@@ -86,12 +86,23 @@ func (s *Store) PreviewSharedHostImport(ctx context.Context, target SharedHostIn
 // ImportSharedHost creates the target host and any missing jumper hosts in one
 // revision-guarded transaction, encrypting plaintext share credentials.
 func (s *Store) ImportSharedHost(ctx context.Context, options SharedHostImportOptions) (int64, SharedHostImportResult, error) {
+	result, importResult, err := s.importSharedHost(ctx, options, false)
+	return result.Revision, importResult, err
+}
+
+// ImportSharedHostWithSnapshot is ImportSharedHost plus the committed
+// post-write tree.
+func (s *Store) ImportSharedHostWithSnapshot(ctx context.Context, options SharedHostImportOptions) (WriteResult, SharedHostImportResult, error) {
+	return s.importSharedHost(ctx, options, true)
+}
+
+func (s *Store) importSharedHost(ctx context.Context, options SharedHostImportOptions, withSnapshot bool) (WriteResult, SharedHostImportResult, error) {
 	var result SharedHostImportResult
 	plan, err := s.planSharedImport(ctx, options.Target, options.Codec)
 	if err != nil {
-		return 0, result, err
+		return WriteResult{}, result, err
 	}
-	rev, err := s.writeTx(ctx, options.ExpectedRevision, func(tx *sql.Tx, now string) error {
+	writeResult, err := s.runWrite(ctx, &options.ExpectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if err := ensureGroupExists(ctx, tx, options.GroupID); err != nil {
 			return err
 		}
@@ -126,9 +137,9 @@ func (s *Store) ImportSharedHost(ctx context.Context, options SharedHostImportOp
 		return nil
 	})
 	if err != nil {
-		return 0, SharedHostImportResult{}, err
+		return WriteResult{}, SharedHostImportResult{}, err
 	}
-	return rev, result, nil
+	return writeResult, result, nil
 }
 
 func seedToHostEdit(seed importHostSeed, groupID, jumperID string, tags []string) (HostEdit, error) {

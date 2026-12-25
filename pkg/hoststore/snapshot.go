@@ -42,34 +42,61 @@ func revisionFromQueryer(ctx context.Context, q queryer) (int64, error) {
 	return revision, nil
 }
 
+// SnapshotData is one consistent read of the ordered host tree together with
+// every host record including stored credentials.
+type SnapshotData struct {
+	Snapshot TreeSnapshot
+	Hosts    map[string]HostRecord
+}
+
 // Snapshot returns the ordered host tree pinned to the stored revision.
 func (s *Store) Snapshot(ctx context.Context) (TreeSnapshot, error) {
+	snapshot, _, err := loadSnapshot(ctx, s.db)
+	return snapshot, err
+}
+
+// SnapshotWithSecrets loads the ordered host tree and every host record with
+// its stored credentials in one consistent read pass. Callers that need
+// credentials for many hosts (for example whole-database export) should use
+// this instead of one GetHost or ResolveHost call per host.
+func (s *Store) SnapshotWithSecrets(ctx context.Context) (SnapshotData, error) {
+	snapshot, hosts, err := loadSnapshot(ctx, s.db)
+	if err != nil {
+		return SnapshotData{}, err
+	}
+	return SnapshotData{Snapshot: snapshot, Hosts: hosts}, nil
+}
+
+// loadSnapshot builds the ordered tree and returns the full host record map it
+// was built from. Running it against a write transaction yields the exact
+// post-write state at the updated revision.
+func loadSnapshot(ctx context.Context, q queryer) (TreeSnapshot, map[string]HostRecord, error) {
 	var snapshot TreeSnapshot
 	if err := ctx.Err(); err != nil {
-		return snapshot, err
+		return snapshot, nil, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, instanceKey).Scan(&snapshot.InstanceID); err != nil {
-		return snapshot, err
+	if err := q.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, instanceKey).Scan(&snapshot.InstanceID); err != nil {
+		return snapshot, nil, err
 	}
-	revision, err := revisionFromQueryer(ctx, s.db)
+	revision, err := revisionFromQueryer(ctx, q)
 	if err != nil {
-		return snapshot, err
+		return snapshot, nil, err
 	}
 	snapshot.Revision = revision
-	if imported, err := s.meta(ctx, "imported_from"); err == nil {
+	if imported, err := metaFromQueryer(ctx, q, "imported_from"); err == nil {
 		snapshot.ImportedFrom = imported
 	}
-	tags, err := loadTags(ctx, s.db)
+	tags, err := loadTags(ctx, q)
 	if err != nil {
-		return snapshot, err
+		return snapshot, nil, err
 	}
-	hosts, err := loadHosts(ctx, s.db, tags)
+	hosts, err := loadHosts(ctx, q, tags)
 	if err != nil {
-		return snapshot, err
+		return snapshot, nil, err
 	}
-	groupRows, err := loadGroups(ctx, s.db)
+	groupRows, err := loadGroups(ctx, q)
 	if err != nil {
-		return snapshot, err
+		return snapshot, nil, err
 	}
 
 	hostsByGroup := make(map[string][]HostRecord)
@@ -91,7 +118,7 @@ func (s *Store) Snapshot(ctx context.Context) (TreeSnapshot, error) {
 	for id := range hosts {
 		chain, err := resolveChainFromMap(hosts, id)
 		if err != nil {
-			return snapshot, err
+			return snapshot, nil, err
 		}
 		hops := make([]JumperHop, 0, len(chain))
 		for _, hop := range chain {
@@ -142,7 +169,16 @@ func (s *Store) Snapshot(ctx context.Context) (TreeSnapshot, error) {
 		return entries
 	}
 	snapshot.Entries = build("")
-	return snapshot, nil
+	return snapshot, hosts, nil
+}
+
+func metaFromQueryer(ctx context.Context, q queryer, key string) (string, error) {
+	var value string
+	err := q.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return value, err
 }
 
 // GetHost loads one host row including stored credentials.

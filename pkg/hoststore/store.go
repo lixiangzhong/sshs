@@ -124,6 +124,9 @@ type OpenOptions struct {
 	ReadOnly   bool
 	BackupDir  string
 	BackupKeep int
+	// Preflight, when supplied, reuses a completed Inspect as long as the
+	// database files still match its fingerprint; otherwise Open re-inspects.
+	Preflight *InspectPreflight
 }
 
 // InspectResult describes the on-disk schema state without requiring the master key.
@@ -133,6 +136,48 @@ type InspectResult struct {
 	LatestSchemaVersion int
 	Dirty               bool
 	NeedsMigration      bool
+}
+
+// InspectPreflight pairs a completed Inspect with the fingerprint of the
+// database files observed right after it finished.
+type InspectPreflight struct {
+	Result      InspectResult
+	Fingerprint string
+}
+
+// PreflightInspect runs Inspect and captures the file fingerprint after the
+// probe completes. Passing the result to OpenOptions.Preflight lets Open skip
+// a duplicate quick_check while the files are unchanged.
+func PreflightInspect(ctx context.Context, path string) (InspectPreflight, error) {
+	preflight := InspectPreflight{}
+	if err := ctx.Err(); err != nil {
+		return preflight, err
+	}
+	result, err := Inspect(ctx, path)
+	preflight.Result = result
+	if err != nil {
+		return preflight, err
+	}
+	preflight.Fingerprint = DatabaseFingerprint(path)
+	return preflight, nil
+}
+
+// DatabaseFingerprint captures the main database plus WAL/SHM sidecars so a
+// completed Inspect is reused only while those files are unchanged.
+func DatabaseFingerprint(path string) string {
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	var fingerprint strings.Builder
+	for _, candidate := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			fmt.Fprintf(&fingerprint, "%s:missing;", filepath.Base(candidate))
+			continue
+		}
+		fmt.Fprintf(&fingerprint, "%s:%d:%d:%s;", filepath.Base(candidate), info.Size(), info.ModTime().UnixNano(), info.Mode())
+	}
+	return fingerprint.String()
 }
 
 // JumperHop is one already-resolved jump hop in outer-to-inner dial order.
@@ -384,7 +429,7 @@ func Open(ctx context.Context, options OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	inspect, err := Inspect(ctx, path)
+	inspect, err := openInspect(ctx, path, options.Preflight)
 	if err != nil {
 		return nil, err
 	}
@@ -431,6 +476,17 @@ func Open(ctx context.Context, options OpenOptions) (*Store, error) {
 	return &Store{db: db, path: path, master: options.MasterKey, readOnly: options.ReadOnly}, nil
 }
 
+// openInspect reuses a preflight Inspect only while the database files still
+// match its fingerprint; any change falls back to a fresh Inspect/quick_check.
+func openInspect(ctx context.Context, path string, preflight *InspectPreflight) (InspectResult, error) {
+	if preflight != nil && preflight.Fingerprint != "" &&
+		preflight.Result.LatestSchemaVersion == latestSchemaVersion &&
+		preflight.Fingerprint == DatabaseFingerprint(path) {
+		return preflight.Result, nil
+	}
+	return Inspect(ctx, path)
+}
+
 // Close releases the pool; the master key copy is cleared on a best-effort basis.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
@@ -439,15 +495,6 @@ func (s *Store) Close() error {
 	err := s.db.Close()
 	s.master = ""
 	return err
-}
-
-func (s *Store) meta(ctx context.Context, key string) (string, error) {
-	var value string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, key).Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return value, err
 }
 
 func openPool(path string, readOnly bool) (*sql.DB, error) {

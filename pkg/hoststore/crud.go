@@ -15,12 +15,22 @@ import (
 
 // UpsertGroup creates or updates one group under global revision protection.
 func (s *Store) UpsertGroup(ctx context.Context, expectedRevision int64, edit GroupEdit) (int64, error) {
+	result, err := s.upsertGroup(ctx, expectedRevision, edit, false)
+	return result.Revision, err
+}
+
+// UpsertGroupWithSnapshot is UpsertGroup plus the committed post-write tree.
+func (s *Store) UpsertGroupWithSnapshot(ctx context.Context, expectedRevision int64, edit GroupEdit) (WriteResult, error) {
+	return s.upsertGroup(ctx, expectedRevision, edit, true)
+}
+
+func (s *Store) upsertGroup(ctx context.Context, expectedRevision int64, edit GroupEdit, withSnapshot bool) (WriteResult, error) {
 	name, err := normalizeGroupName(edit.Name)
 	if err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
 	edit.Name = name
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if edit.ID == "" {
 			parentID := edit.ParentID
 			if err := ensureGroupExists(ctx, tx, parentID); err != nil {
@@ -70,12 +80,22 @@ func (s *Store) UpsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 // UpsertHost creates or replaces one host row under global revision protection.
 // HostEdit is the full desired state: an empty JumperID clears the jumper.
 func (s *Store) UpsertHost(ctx context.Context, expectedRevision int64, edit HostEdit) (int64, error) {
+	result, err := s.upsertHost(ctx, expectedRevision, edit, false)
+	return result.Revision, err
+}
+
+// UpsertHostWithSnapshot is UpsertHost plus the committed post-write tree.
+func (s *Store) UpsertHostWithSnapshot(ctx context.Context, expectedRevision int64, edit HostEdit) (WriteResult, error) {
+	return s.upsertHost(ctx, expectedRevision, edit, true)
+}
+
+func (s *Store) upsertHost(ctx context.Context, expectedRevision int64, edit HostEdit, withSnapshot bool) (WriteResult, error) {
 	normalized, err := NormalizeHostEdit(edit)
 	if err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
 	edit = normalized
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if edit.ID == "" {
 			_, err := createHostInTx(ctx, tx, edit, edit.GroupID, now)
 			return err
@@ -173,7 +193,17 @@ func updateHostInTx(ctx context.Context, tx *sql.Tx, old HostRecord, edit HostEd
 
 // DeleteHost deletes one host under global revision protection unless referenced as a jumper.
 func (s *Store) DeleteHost(ctx context.Context, expectedRevision int64, hostID string) (int64, error) {
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	result, err := s.deleteHost(ctx, expectedRevision, hostID, false)
+	return result.Revision, err
+}
+
+// DeleteHostWithSnapshot is DeleteHost plus the committed post-write tree.
+func (s *Store) DeleteHostWithSnapshot(ctx context.Context, expectedRevision int64, hostID string) (WriteResult, error) {
+	return s.deleteHost(ctx, expectedRevision, hostID, true)
+}
+
+func (s *Store) deleteHost(ctx context.Context, expectedRevision int64, hostID string, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if err := ensureHostExists(ctx, tx, hostID); err != nil {
 			return err
 		}
@@ -191,7 +221,17 @@ func (s *Store) DeleteHost(ctx context.Context, expectedRevision int64, hostID s
 
 // DeleteGroup deletes a group subtree under global revision protection.
 func (s *Store) DeleteGroup(ctx context.Context, expectedRevision int64, groupID string) (int64, error) {
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	result, err := s.deleteGroup(ctx, expectedRevision, groupID, false)
+	return result.Revision, err
+}
+
+// DeleteGroupWithSnapshot is DeleteGroup plus the committed post-write tree.
+func (s *Store) DeleteGroupWithSnapshot(ctx context.Context, expectedRevision int64, groupID string) (WriteResult, error) {
+	return s.deleteGroup(ctx, expectedRevision, groupID, true)
+}
+
+func (s *Store) deleteGroup(ctx context.Context, expectedRevision int64, groupID string, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		groups, err := groupSubtree(ctx, tx, groupID)
 		if err != nil {
 			return err
@@ -241,7 +281,17 @@ func (s *Store) DeleteGroup(ctx context.Context, expectedRevision int64, groupID
 
 // ReorderHost moves one host within or across groups (same-type index).
 func (s *Store) ReorderHost(ctx context.Context, expectedRevision int64, groupID, hostID string, index int) (int64, error) {
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	result, err := s.reorderHost(ctx, expectedRevision, groupID, hostID, index, false)
+	return result.Revision, err
+}
+
+// ReorderHostWithSnapshot is ReorderHost plus the committed post-write tree.
+func (s *Store) ReorderHostWithSnapshot(ctx context.Context, expectedRevision int64, groupID, hostID string, index int) (WriteResult, error) {
+	return s.reorderHost(ctx, expectedRevision, groupID, hostID, index, true)
+}
+
+func (s *Store) reorderHost(ctx context.Context, expectedRevision int64, groupID, hostID string, index int, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if err := ensureGroupExists(ctx, tx, groupID); err != nil {
 			return err
 		}
@@ -280,7 +330,17 @@ func (s *Store) ReorderHost(ctx context.Context, expectedRevision int64, groupID
 
 // ReorderGroup moves one group within or across parents (same-type index).
 func (s *Store) ReorderGroup(ctx context.Context, expectedRevision int64, parentID, groupID string, index int) (int64, error) {
-	return s.writeTx(ctx, expectedRevision, func(tx *sql.Tx, now string) error {
+	result, err := s.reorderGroup(ctx, expectedRevision, parentID, groupID, index, false)
+	return result.Revision, err
+}
+
+// ReorderGroupWithSnapshot is ReorderGroup plus the committed post-write tree.
+func (s *Store) ReorderGroupWithSnapshot(ctx context.Context, expectedRevision int64, parentID, groupID string, index int) (WriteResult, error) {
+	return s.reorderGroup(ctx, expectedRevision, parentID, groupID, index, true)
+}
+
+func (s *Store) reorderGroup(ctx context.Context, expectedRevision int64, parentID, groupID string, index int, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if err := ensureGroupExists(ctx, tx, parentID); err != nil {
 			return err
 		}
@@ -321,43 +381,57 @@ func (s *Store) ReorderGroup(ctx context.Context, expectedRevision int64, parent
 }
 
 func (s *Store) writeTx(ctx context.Context, expectedRevision int64, fn func(tx *sql.Tx, now string) error) (int64, error) {
-	return s.runWrite(ctx, &expectedRevision, fn)
+	result, err := s.runWrite(ctx, &expectedRevision, false, fn)
+	return result.Revision, err
 }
 
 func (s *Store) writeTxEntryLevel(ctx context.Context, fn func(tx *sql.Tx, now string) error) (int64, error) {
-	return s.runWrite(ctx, nil, fn)
+	result, err := s.runWrite(ctx, nil, false, fn)
+	return result.Revision, err
 }
 
-func (s *Store) runWrite(ctx context.Context, expectedRevision *int64, fn func(tx *sql.Tx, now string) error) (int64, error) {
+// runWrite executes fn under the revision guard, bumps the global revision and
+// optionally reads the post-write tree inside the same transaction so callers
+// receive an authoritative snapshot without a second full-table load.
+func (s *Store) runWrite(ctx context.Context, expectedRevision *int64, withSnapshot bool, fn func(tx *sql.Tx, now string) error) (WriteResult, error) {
 	if s.readOnly {
-		return 0, ErrReadOnly
+		return WriteResult{}, ErrReadOnly
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, mapSQLiteError(err)
+		return WriteResult{}, mapSQLiteError(err)
 	}
 	defer tx.Rollback()
 	current, err := revisionFromQueryer(ctx, tx)
 	if err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
 	if expectedRevision != nil && *expectedRevision != current {
-		return 0, ErrConflict
+		return WriteResult{}, ErrConflict
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if err := fn(tx, now); err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE store_meta SET value = ? WHERE key = ?`, strconv.FormatInt(current+1, 10), revisionKey); err != nil {
-		return 0, mapSQLiteError(err)
+	next := current + 1
+	if _, err := tx.ExecContext(ctx, `UPDATE store_meta SET value = ? WHERE key = ?`, strconv.FormatInt(next, 10), revisionKey); err != nil {
+		return WriteResult{}, mapSQLiteError(err)
+	}
+	result := WriteResult{Revision: next}
+	if withSnapshot {
+		snapshot, _, err := loadSnapshot(ctx, tx)
+		if err != nil {
+			return WriteResult{}, err
+		}
+		result.Snapshot = snapshot
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, mapSQLiteError(err)
+		return WriteResult{}, mapSQLiteError(err)
 	}
-	return current + 1, nil
+	return result, nil
 }
 
 func nullableString(value string) any {

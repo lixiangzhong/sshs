@@ -387,11 +387,21 @@ func (b *importBuilder) attachHostKeys(hostKeysByAddress map[string][]HostKeyRec
 // ReplaceAll replaces the whole host tree, host keys and instance identity in
 // one transaction; callers must back up the database before invoking it.
 func (s *Store) ReplaceAll(ctx context.Context, options ReplaceOptions) (int64, error) {
+	result, err := s.replaceAll(ctx, options, false)
+	return result.Revision, err
+}
+
+// ReplaceAllWithSnapshot is ReplaceAll plus the committed post-write tree.
+func (s *Store) ReplaceAllWithSnapshot(ctx context.Context, options ReplaceOptions) (WriteResult, error) {
+	return s.replaceAll(ctx, options, true)
+}
+
+func (s *Store) replaceAll(ctx context.Context, options ReplaceOptions, withSnapshot bool) (WriteResult, error) {
 	prepared, err := prepareImport(options.Import, options.HostKeysByAddress)
 	if err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
-	return s.writeTx(ctx, options.ExpectedRevision, func(tx *sql.Tx, now string) error {
+	return s.runWrite(ctx, &options.ExpectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM host_tags`); err != nil {
 			return mapSQLiteError(err)
 		}

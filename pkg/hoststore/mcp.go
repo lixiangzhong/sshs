@@ -41,15 +41,25 @@ type HostPatch struct {
 
 // AddHostAtPath creates one host under groupPath, optionally creating missing groups.
 func (s *Store) AddHostAtPath(ctx context.Context, options AddHostOptions) (int64, error) {
+	result, err := s.addHostAtPath(ctx, options, false)
+	return result.Revision, err
+}
+
+// AddHostAtPathWithSnapshot is AddHostAtPath plus the committed post-write tree.
+func (s *Store) AddHostAtPathWithSnapshot(ctx context.Context, options AddHostOptions) (WriteResult, error) {
+	return s.addHostAtPath(ctx, options, true)
+}
+
+func (s *Store) addHostAtPath(ctx context.Context, options AddHostOptions, withSnapshot bool) (WriteResult, error) {
 	normalized, err := NormalizeHostEdit(HostEdit{
 		Name: options.Name, Host: options.Host, User: options.User, Port: options.Port,
 		KeyPath: options.KeyPath, PasswordEnc: options.PasswordEnc, PassphraseEnc: options.PassphraseEnc,
 		Tags: options.Tags, JumperID: options.JumperID,
 	})
 	if err != nil {
-		return 0, err
+		return WriteResult{}, err
 	}
-	return s.writeTx(ctx, options.ExpectedRevision, func(tx *sql.Tx, now string) error {
+	return s.runWrite(ctx, &options.ExpectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		groupID, err := resolveGroupPathTx(ctx, tx, options.GroupPath, options.CreateParents, now)
 		if err != nil {
 			return err
@@ -67,7 +77,18 @@ func (s *Store) AddHostAtPath(ctx context.Context, options AddHostOptions) (int6
 // UpdateHostByRowVersion updates one host guarded by its row version instead of
 // the global revision; a successful write still increments the global revision.
 func (s *Store) UpdateHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64, patch HostPatch) (int64, error) {
-	return s.writeTxEntryLevel(ctx, func(tx *sql.Tx, now string) error {
+	result, err := s.updateHostByRowVersion(ctx, hostID, expectedRowVersion, patch, false)
+	return result.Revision, err
+}
+
+// UpdateHostByRowVersionWithSnapshot is UpdateHostByRowVersion plus the
+// committed post-write tree.
+func (s *Store) UpdateHostByRowVersionWithSnapshot(ctx context.Context, hostID string, expectedRowVersion int64, patch HostPatch) (WriteResult, error) {
+	return s.updateHostByRowVersion(ctx, hostID, expectedRowVersion, patch, true)
+}
+
+func (s *Store) updateHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64, patch HostPatch, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, nil, withSnapshot, func(tx *sql.Tx, now string) error {
 		old, err := hostRecordByID(ctx, tx, hostID)
 		if err != nil {
 			return err
@@ -136,7 +157,18 @@ func (s *Store) UpdateHostByRowVersion(ctx context.Context, hostID string, expec
 
 // DeleteHostByRowVersion deletes one host guarded by its row version.
 func (s *Store) DeleteHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64) (int64, error) {
-	return s.writeTxEntryLevel(ctx, func(tx *sql.Tx, now string) error {
+	result, err := s.deleteHostByRowVersion(ctx, hostID, expectedRowVersion, false)
+	return result.Revision, err
+}
+
+// DeleteHostByRowVersionWithSnapshot is DeleteHostByRowVersion plus the
+// committed post-write tree.
+func (s *Store) DeleteHostByRowVersionWithSnapshot(ctx context.Context, hostID string, expectedRowVersion int64) (WriteResult, error) {
+	return s.deleteHostByRowVersion(ctx, hostID, expectedRowVersion, true)
+}
+
+func (s *Store) deleteHostByRowVersion(ctx context.Context, hostID string, expectedRowVersion int64, withSnapshot bool) (WriteResult, error) {
+	return s.runWrite(ctx, nil, withSnapshot, func(tx *sql.Tx, now string) error {
 		old, err := hostRecordByID(ctx, tx, hostID)
 		if err != nil {
 			return err

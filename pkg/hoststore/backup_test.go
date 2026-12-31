@@ -156,7 +156,7 @@ func TestInspectAndOpenSchemaGuards(t *testing.T) {
 		t.Fatalf("Open ro old = %v, want ErrSchemaTooOld", err)
 	}
 
-	setSchema(1, false)
+	setSchema(hoststore.LatestSchemaVersion(), false)
 	if _, err := hoststore.Open(ctx, hoststore.OpenOptions{Path: dbPath, MasterKey: "wrong"}); !errors.Is(err, hoststore.ErrInvalidMasterKey) {
 		t.Fatalf("Open wrong key = %v, want ErrInvalidMasterKey", err)
 	}

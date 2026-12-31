@@ -50,6 +50,8 @@ type Config struct {
 	KeyPath    string   `yaml:"keypath"`
 	Passphrase string   `yaml:"passphrase"`
 	Password   string   `yaml:"password"`
+	Icon       string   `yaml:"icon,omitempty"`
+	IconColor  string   `yaml:"iconColor,omitempty"`
 	Children   []Config `yaml:"children"`
 	Jumper     *Config  `yaml:"jumper"`
 	//CMD        []string `yaml:"cmd"`

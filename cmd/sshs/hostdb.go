@@ -109,7 +109,7 @@ func configsFromSnapshot(entries []hoststore.TreeEntry, hosts map[string]hoststo
 				// Empty groups are skipped in CLI lists/selectors.
 				continue
 			}
-			configs = append(configs, Config{Name: entry.Name, Children: children})
+			configs = append(configs, Config{Name: entry.Name, Icon: entry.Icon, IconColor: entry.IconColor, Children: children})
 			continue
 		}
 		record, ok := hosts[entry.ID]
@@ -132,6 +132,8 @@ func configsFromSnapshot(entries []hoststore.TreeEntry, hosts map[string]hoststo
 			KeyPath:    entry.KeyPath,
 			Passphrase: record.PassphraseEnc,
 			Password:   record.PasswordEnc,
+			Icon:       entry.Icon,
+			IconColor:  entry.IconColor,
 			Jumper:     jumperConfigChain(chain),
 		})
 	}

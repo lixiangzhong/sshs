@@ -17,6 +17,10 @@ const (
 	MaxHostTags = 20
 	// MaxTagRunes caps the length of one tag in Unicode code points.
 	MaxTagRunes = 32
+	// MaxIconRunes caps the length of an icon key.
+	MaxIconRunes = 64
+	// MaxIconColorRunes caps the length of a semantic icon color key.
+	MaxIconColorRunes = 32
 	// MaxGroupDepth caps nested group levels.
 	MaxGroupDepth = 64
 	// MaxJumperDepth caps jump hops in one chain.
@@ -56,9 +60,11 @@ var (
 
 // GroupEdit is the full desired state of a group. ID empty creates a group.
 type GroupEdit struct {
-	ID       string
-	ParentID string
-	Name     string
+	ID        string
+	ParentID  string
+	Name      string
+	Icon      string
+	IconColor string
 }
 
 // HostEdit is the full desired state of a host. ID empty creates a host.
@@ -74,6 +80,8 @@ type HostEdit struct {
 	PassphraseEnc string
 	JumperID      string
 	Tags          []string
+	Icon          string
+	IconColor     string
 }
 
 // HostRecord is one hosts row with credentials (only for trusted adapters).
@@ -91,6 +99,8 @@ type HostRecord struct {
 	SortOrder     int64
 	RowVersion    int64
 	Tags          []string
+	Icon          string
+	IconColor     string
 	CreatedAt     string
 	UpdatedAt     string
 }

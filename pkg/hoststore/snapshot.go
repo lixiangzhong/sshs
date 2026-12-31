@@ -151,6 +151,8 @@ func loadSnapshot(ctx context.Context, q queryer) (TreeSnapshot, map[string]Host
 				KeyPath:       host.KeyPath,
 				RowVersion:    host.RowVersion,
 				Tags:          slices.Clone(host.Tags),
+				Icon:          host.Icon,
+				IconColor:     host.IconColor,
 				JumperID:      host.JumperID,
 				JumperChain:   jumperHops[host.ID],
 				HasPassword:   host.PasswordEnc != "",
@@ -159,11 +161,13 @@ func loadSnapshot(ctx context.Context, q queryer) (TreeSnapshot, map[string]Host
 		}
 		for _, group := range groupsByParent[parent] {
 			entries = append(entries, TreeEntry{
-				ID:       group.ID,
-				ParentID: group.ParentID,
-				Name:     group.Name,
-				IsGroup:  true,
-				Children: build(group.ID),
+				ID:        group.ID,
+				ParentID:  group.ParentID,
+				Name:      group.Name,
+				Icon:      group.Icon,
+				IconColor: group.IconColor,
+				IsGroup:   true,
+				Children:  build(group.ID),
 			})
 		}
 		return entries
@@ -226,11 +230,13 @@ type groupRow struct {
 	ID        string
 	ParentID  string
 	Name      string
+	Icon      string
+	IconColor string
 	SortOrder int64
 }
 
 func loadGroups(ctx context.Context, q queryer) ([]groupRow, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(parent_id,''), name, sort_order FROM groups ORDER BY sort_order, id`)
+	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(parent_id,''), name, icon, icon_color, sort_order FROM groups ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +244,7 @@ func loadGroups(ctx context.Context, q queryer) ([]groupRow, error) {
 	var groups []groupRow
 	for rows.Next() {
 		var row groupRow
-		if err := rows.Scan(&row.ID, &row.ParentID, &row.Name, &row.SortOrder); err != nil {
+		if err := rows.Scan(&row.ID, &row.ParentID, &row.Name, &row.Icon, &row.IconColor, &row.SortOrder); err != nil {
 			return nil, err
 		}
 		groups = append(groups, row)
@@ -247,7 +253,7 @@ func loadGroups(ctx context.Context, q queryer) ([]groupRow, error) {
 }
 
 func loadHosts(ctx context.Context, q queryer, tags map[string][]string) (map[string]HostRecord, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(group_id,''), name, host, user, port, keypath, password_enc, passphrase_enc, COALESCE(jumper_id,''), sort_order, row_version, created_at, updated_at FROM hosts ORDER BY sort_order, id`)
+	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(group_id,''), name, host, user, port, keypath, password_enc, passphrase_enc, COALESCE(jumper_id,''), icon, icon_color, sort_order, row_version, created_at, updated_at FROM hosts ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -268,12 +274,13 @@ func scanHostRecord(scanner interface{ Scan(...any) error }) (HostRecord, error)
 	var record HostRecord
 	err := scanner.Scan(&record.ID, &record.GroupID, &record.Name, &record.Host, &record.User, &record.Port,
 		&record.KeyPath, &record.PasswordEnc, &record.PassphraseEnc, &record.JumperID,
+		&record.Icon, &record.IconColor,
 		&record.SortOrder, &record.RowVersion, &record.CreatedAt, &record.UpdatedAt)
 	return record, err
 }
 
 func hostRecordByID(ctx context.Context, q queryer, hostID string) (HostRecord, error) {
-	row := q.QueryRowContext(ctx, `SELECT id, COALESCE(group_id,''), name, host, user, port, keypath, password_enc, passphrase_enc, COALESCE(jumper_id,''), sort_order, row_version, created_at, updated_at FROM hosts WHERE id = ?`, hostID)
+	row := q.QueryRowContext(ctx, `SELECT id, COALESCE(group_id,''), name, host, user, port, keypath, password_enc, passphrase_enc, COALESCE(jumper_id,''), icon, icon_color, sort_order, row_version, created_at, updated_at FROM hosts WHERE id = ?`, hostID)
 	record, err := scanHostRecord(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return HostRecord{}, ErrNotFound

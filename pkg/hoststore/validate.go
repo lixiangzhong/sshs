@@ -4,10 +4,44 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+var (
+	iconKeyPattern           = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	iconColorSemanticPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+	iconColorHexPattern      = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+)
+
+// NormalizeIcon trims and lowercases an optional icon key. An empty string
+// clears/disables the custom icon; non-empty values must match ^[a-z0-9-]{1,64}$.
+func NormalizeIcon(icon string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(icon))
+	if value == "" {
+		return "", nil
+	}
+	if !iconKeyPattern.MatchString(value) {
+		return "", errors.New("图标键只能包含小写字母、数字和连字符，长度 1 至 64")
+	}
+	return value, nil
+}
+
+// NormalizeIconColor trims and lowercases an optional icon color. An empty
+// string clears/disables the custom color; non-empty values must match either
+// a semantic key (^[a-z0-9-]{1,32}$) or a 6-digit hex color (^#[0-9a-f]{6}$).
+func NormalizeIconColor(color string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(color))
+	if value == "" {
+		return "", nil
+	}
+	if !iconColorSemanticPattern.MatchString(value) && !iconColorHexPattern.MatchString(value) {
+		return "", errors.New("图标颜色必须是 1 至 32 位语义键（小写字母、数字和连字符）或 #RRGGBB 十六进制色值")
+	}
+	return value, nil
+}
 
 // ValidateGroupName checks one display name: surrounding whitespace is ignored,
 // while empty names and control characters are rejected.
@@ -142,6 +176,16 @@ func NormalizeHostEdit(edit HostEdit) (HostEdit, error) {
 		return edit, err
 	}
 	edit.Tags = tags
+	icon, err := NormalizeIcon(edit.Icon)
+	if err != nil {
+		return edit, err
+	}
+	edit.Icon = icon
+	iconColor, err := NormalizeIconColor(edit.IconColor)
+	if err != nil {
+		return edit, err
+	}
+	edit.IconColor = iconColor
 	return edit, nil
 }
 

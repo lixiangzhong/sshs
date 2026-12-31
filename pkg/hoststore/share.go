@@ -16,6 +16,8 @@ type SharedHostInput struct {
 	KeyPath    string
 	Password   string
 	Passphrase string
+	Icon       string
+	IconColor  string
 	Jumper     *SharedHostInput
 }
 
@@ -154,6 +156,8 @@ func seedToHostEdit(seed importHostSeed, groupID, jumperID string, tags []string
 		PassphraseEnc: seed.passphraseEnc,
 		JumperID:      jumperID,
 		Tags:          tags,
+		Icon:          seed.icon,
+		IconColor:     seed.iconColor,
 	})
 }
 
@@ -253,6 +257,8 @@ func prepareSharedSeed(item SharedHostInput, codec SecretCodec) (importHostSeed,
 		KeyPath:    item.KeyPath,
 		Password:   item.Password,
 		Passphrase: item.Passphrase,
+		Icon:       item.Icon,
+		IconColor:  item.IconColor,
 	}, codec, false)
 }
 

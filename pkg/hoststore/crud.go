@@ -29,7 +29,17 @@ func (s *Store) upsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 	if err != nil {
 		return WriteResult{}, err
 	}
+	icon, err := NormalizeIcon(edit.Icon)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	iconColor, err := NormalizeIconColor(edit.IconColor)
+	if err != nil {
+		return WriteResult{}, err
+	}
 	edit.Name = name
+	edit.Icon = icon
+	edit.IconColor = iconColor
 	return s.runWrite(ctx, &expectedRevision, withSnapshot, func(tx *sql.Tx, now string) error {
 		if edit.ID == "" {
 			parentID := edit.ParentID
@@ -47,8 +57,8 @@ func (s *Store) upsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO groups(id, parent_id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				newUUIDv7(), nullableString(parentID), edit.Name, sortOrder, now, now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO groups(id, parent_id, name, icon, icon_color, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				newUUIDv7(), nullableString(parentID), edit.Name, edit.Icon, edit.IconColor, sortOrder, now, now)
 			return mapSQLiteError(err)
 		}
 		old, err := groupByID(ctx, tx, edit.ID)
@@ -56,7 +66,7 @@ func (s *Store) upsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 			return err
 		}
 		if edit.ParentID == old.ParentID {
-			_, err = tx.ExecContext(ctx, `UPDATE groups SET name = ?, updated_at = ? WHERE id = ?`, edit.Name, now, edit.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE groups SET name = ?, icon = ?, icon_color = ?, updated_at = ? WHERE id = ?`, edit.Name, edit.Icon, edit.IconColor, now, edit.ID)
 			return mapSQLiteError(err)
 		}
 		if err := validateGroupMove(ctx, tx, edit.ID, edit.ParentID); err != nil {
@@ -66,8 +76,8 @@ func (s *Store) upsertGroup(ctx context.Context, expectedRevision int64, edit Gr
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE groups SET parent_id = ?, name = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
-			nullableString(edit.ParentID), edit.Name, sortOrder, now, edit.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE groups SET parent_id = ?, name = ?, icon = ?, icon_color = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
+			nullableString(edit.ParentID), edit.Name, edit.Icon, edit.IconColor, sortOrder, now, edit.ID); err != nil {
 			return mapSQLiteError(err)
 		}
 		if err := renumberGroups(ctx, tx, edit.ParentID, now); err != nil {
@@ -123,10 +133,10 @@ func createHostInTx(ctx context.Context, tx *sql.Tx, edit HostEdit, groupID, now
 		return "", err
 	}
 	newID := newUUIDv7()
-	_, err = tx.ExecContext(ctx, `INSERT INTO hosts(id, group_id, name, host, user, port, keypath, password_enc, passphrase_enc, jumper_id, sort_order, row_version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO hosts(id, group_id, name, host, user, port, keypath, password_enc, passphrase_enc, jumper_id, icon, icon_color, sort_order, row_version, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 		newID, nullableString(groupID), edit.Name, edit.Host, edit.User, edit.Port, edit.KeyPath,
-		edit.PasswordEnc, edit.PassphraseEnc, nullableString(edit.JumperID), sortOrder, now, now)
+		edit.PasswordEnc, edit.PassphraseEnc, nullableString(edit.JumperID), edit.Icon, edit.IconColor, sortOrder, now, now)
 	if err != nil {
 		return "", mapSQLiteError(err)
 	}
@@ -165,10 +175,10 @@ func updateHostInTx(ctx context.Context, tx *sql.Tx, old HostRecord, edit HostEd
 		old.KeyPath != edit.KeyPath || old.PasswordEnc != edit.PasswordEnc ||
 		old.PassphraseEnc != edit.PassphraseEnc || old.JumperID != edit.JumperID
 	_, err = tx.ExecContext(ctx, `UPDATE hosts SET group_id = ?, name = ?, host = ?, user = ?, port = ?, keypath = ?,
-		password_enc = ?, passphrase_enc = ?, jumper_id = ?, sort_order = ?, row_version = row_version + 1, updated_at = ?
+		password_enc = ?, passphrase_enc = ?, jumper_id = ?, icon = ?, icon_color = ?, sort_order = ?, row_version = row_version + 1, updated_at = ?
 		WHERE id = ?`,
 		nullableString(groupID), edit.Name, edit.Host, edit.User, edit.Port, edit.KeyPath,
-		edit.PasswordEnc, edit.PassphraseEnc, nullableString(edit.JumperID), sortOrder, now, edit.ID)
+		edit.PasswordEnc, edit.PassphraseEnc, nullableString(edit.JumperID), edit.Icon, edit.IconColor, sortOrder, now, edit.ID)
 	if err != nil {
 		return mapSQLiteError(err)
 	}
@@ -464,8 +474,8 @@ func ensureHostExists(ctx context.Context, q queryer, hostID string) error {
 
 func groupByID(ctx context.Context, q queryer, groupID string) (groupRow, error) {
 	var row groupRow
-	err := q.QueryRowContext(ctx, `SELECT id, COALESCE(parent_id,''), name, sort_order FROM groups WHERE id = ?`, groupID).
-		Scan(&row.ID, &row.ParentID, &row.Name, &row.SortOrder)
+	err := q.QueryRowContext(ctx, `SELECT id, COALESCE(parent_id,''), name, icon, icon_color, sort_order FROM groups WHERE id = ?`, groupID).
+		Scan(&row.ID, &row.ParentID, &row.Name, &row.Icon, &row.IconColor, &row.SortOrder)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, ErrNotFound
 	}

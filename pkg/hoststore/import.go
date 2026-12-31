@@ -38,6 +38,8 @@ type ImportNode struct {
 	Password   string
 	Passphrase string
 	Tags       []string
+	Icon       string
+	IconColor  string
 	Children   []ImportNode
 	Jumper     *ImportNode
 }
@@ -84,6 +86,8 @@ type preparedGroup struct {
 	ID        string
 	ParentID  string
 	Name      string
+	Icon      string
+	IconColor string
 	SortOrder int64
 }
 
@@ -98,6 +102,8 @@ type preparedHost struct {
 	PasswordEnc   string
 	PassphraseEnc string
 	JumperID      string
+	Icon          string
+	IconColor     string
 	SortOrder     int64
 	RowVersion    int64
 	Tags          []string
@@ -127,6 +133,8 @@ type importHostSeed struct {
 	passphrasePlain string
 	passphraseEnc   string
 	tags            []string
+	icon            string
+	iconColor       string
 }
 
 type pendingChain struct {
@@ -176,6 +184,8 @@ func prepareImport(payload ImportPayload, hostKeysByAddress map[string][]HostKey
 				PasswordEnc:   seed.passwordEnc,
 				PassphraseEnc: seed.passphraseEnc,
 				JumperID:      prevID,
+				Icon:          seed.icon,
+				IconColor:     seed.iconColor,
 				SortOrder:     sortOrder,
 				RowVersion:    1,
 			})
@@ -216,11 +226,21 @@ func (b *importBuilder) walk(nodes []ImportNode, groupID string, depth int, code
 			if err != nil {
 				return err
 			}
+			icon, err := NormalizeIcon(node.Icon)
+			if err != nil {
+				return err
+			}
+			iconColor, err := NormalizeIconColor(node.IconColor)
+			if err != nil {
+				return err
+			}
 			newGroupID := newUUIDv7()
 			b.prepared.Groups = append(b.prepared.Groups, preparedGroup{
 				ID:        newGroupID,
 				ParentID:  groupID,
 				Name:      groupName,
+				Icon:      icon,
+				IconColor: iconColor,
 				SortOrder: groupOrder,
 			})
 			groupOrder++
@@ -244,6 +264,8 @@ func (b *importBuilder) walk(nodes []ImportNode, groupID string, depth int, code
 			KeyPath:       seed.keyPath,
 			PasswordEnc:   seed.passwordEnc,
 			PassphraseEnc: seed.passphraseEnc,
+			Icon:          seed.icon,
+			IconColor:     seed.iconColor,
 			SortOrder:     hostOrder,
 			RowVersion:    1,
 			Tags:          seed.tags,
@@ -273,23 +295,27 @@ func prepareImportHost(node ImportNode, codec SecretCodec, includeTags bool) (im
 		tags = node.Tags
 	}
 	normalized, err := NormalizeHostEdit(HostEdit{
-		Name:    node.Name,
-		Host:    node.Host,
-		User:    node.User,
-		Port:    node.Port,
-		KeyPath: node.KeyPath,
-		Tags:    tags,
+		Name:      node.Name,
+		Host:      node.Host,
+		User:      node.User,
+		Port:      node.Port,
+		KeyPath:   node.KeyPath,
+		Tags:      tags,
+		Icon:      node.Icon,
+		IconColor: node.IconColor,
 	})
 	if err != nil {
 		return importHostSeed{}, err
 	}
 	seed := importHostSeed{
-		name:    normalized.Name,
-		host:    normalized.Host,
-		user:    normalized.User,
-		port:    normalized.Port,
-		keyPath: normalized.KeyPath,
-		tags:    normalized.Tags,
+		name:      normalized.Name,
+		host:      normalized.Host,
+		user:      normalized.User,
+		port:      normalized.Port,
+		keyPath:   normalized.KeyPath,
+		tags:      normalized.Tags,
+		icon:      normalized.Icon,
+		iconColor: normalized.IconColor,
 	}
 	passwordPlain, passwordEnc, err := sealImportSecret(codec, node.Password)
 	if err != nil {
@@ -432,16 +458,16 @@ func (s *Store) replaceAll(ctx context.Context, options ReplaceOptions, withSnap
 
 func insertPreparedImport(ctx context.Context, q queryer, prepared *preparedImport, now string) error {
 	for _, group := range prepared.Groups {
-		if _, err := q.ExecContext(ctx, `INSERT INTO groups(id, parent_id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			group.ID, nullableString(group.ParentID), group.Name, group.SortOrder, now, now); err != nil {
+		if _, err := q.ExecContext(ctx, `INSERT INTO groups(id, parent_id, name, icon, icon_color, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			group.ID, nullableString(group.ParentID), group.Name, group.Icon, group.IconColor, group.SortOrder, now, now); err != nil {
 			return mapSQLiteError(err)
 		}
 	}
 	for _, host := range prepared.Hosts {
-		if _, err := q.ExecContext(ctx, `INSERT INTO hosts(id, group_id, name, host, user, port, keypath, password_enc, passphrase_enc, jumper_id, sort_order, row_version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+		if _, err := q.ExecContext(ctx, `INSERT INTO hosts(id, group_id, name, host, user, port, keypath, password_enc, passphrase_enc, jumper_id, icon, icon_color, sort_order, row_version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
 			host.ID, nullableString(host.GroupID), host.Name, host.Host, host.User, host.Port, host.KeyPath,
-			host.PasswordEnc, host.PassphraseEnc, host.SortOrder, host.RowVersion, now, now); err != nil {
+			host.PasswordEnc, host.PassphraseEnc, host.Icon, host.IconColor, host.SortOrder, host.RowVersion, now, now); err != nil {
 			return mapSQLiteError(err)
 		}
 		for position, tag := range host.Tags {

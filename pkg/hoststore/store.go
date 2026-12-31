@@ -205,6 +205,8 @@ type TreeEntry struct {
 	IsGroup       bool
 	RowVersion    int64
 	Tags          []string
+	Icon          string
+	IconColor     string
 	JumperID      string
 	JumperChain   []JumperHop
 	Children      []TreeEntry

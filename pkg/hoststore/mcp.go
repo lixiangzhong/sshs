@@ -19,6 +19,8 @@ type AddHostOptions struct {
 	PasswordEnc      string
 	PassphraseEnc    string
 	Tags             []string
+	Icon             string
+	IconColor        string
 	JumperID         string
 	JumperRowVersion int64
 }
@@ -33,6 +35,8 @@ type HostPatch struct {
 	PasswordEnc      *string
 	PassphraseEnc    *string
 	Tags             *[]string
+	Icon             *string
+	IconColor        *string
 	GroupPath        *string
 	CreateParents    bool
 	JumperID         *string
@@ -54,7 +58,7 @@ func (s *Store) addHostAtPath(ctx context.Context, options AddHostOptions, withS
 	normalized, err := NormalizeHostEdit(HostEdit{
 		Name: options.Name, Host: options.Host, User: options.User, Port: options.Port,
 		KeyPath: options.KeyPath, PasswordEnc: options.PasswordEnc, PassphraseEnc: options.PassphraseEnc,
-		Tags: options.Tags, JumperID: options.JumperID,
+		Tags: options.Tags, Icon: options.Icon, IconColor: options.IconColor, JumperID: options.JumperID,
 	})
 	if err != nil {
 		return WriteResult{}, err
@@ -107,6 +111,8 @@ func (s *Store) updateHostByRowVersion(ctx context.Context, hostID string, expec
 			PassphraseEnc: old.PassphraseEnc,
 			JumperID:      old.JumperID,
 			Tags:          append([]string(nil), old.Tags...),
+			Icon:          old.Icon,
+			IconColor:     old.IconColor,
 		}
 		if patch.Name != nil {
 			edit.Name = *patch.Name
@@ -131,6 +137,12 @@ func (s *Store) updateHostByRowVersion(ctx context.Context, hostID string, expec
 		}
 		if patch.Tags != nil {
 			edit.Tags = append([]string(nil), (*patch.Tags)...)
+		}
+		if patch.Icon != nil {
+			edit.Icon = *patch.Icon
+		}
+		if patch.IconColor != nil {
+			edit.IconColor = *patch.IconColor
 		}
 		if patch.JumperID != nil {
 			edit.JumperID = *patch.JumperID
